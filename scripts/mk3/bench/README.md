@@ -27,4 +27,6 @@ Then OpenC3 at http://localhost:2900, Telemetry Viewer, screen PAYOBC LINK.
 
 The `link` profile starts MGR. Use **Refresh MGR housekeeping** on BUSOBC HEALTH or send `BUSOBC MGR_REQ_HK` in Command Sender. Each request writes `cpu1/cf/mgr.bin` in the extracted release. The rehearsal requests MGR housekeeping and sends a NOOP. The operator sends `BUSOBC MGR_EXIT_SAFE` manually when the mode test calls for it.
 
+In the Rev E candidate, MGR keeps J14 closed in Safe and Idle. `sdr-link-check` requires an already-authorized Experiment, which is called `SCIENCE` on the wire, and exits without sending payload commands otherwise. The flight mapping is incomplete, so the MK3 candidate rejects Experiment. Use the NOS3 integration test to exercise the unchanged payload packet protocol in the modeled Experiment. For the OBC Safe-latch demo and reset plan, see [Rev E bench verification](../../../docs/MK3_REV_E_FSW_BENCH.md).
+
 Limits worth stating in a review: there is no radio in this path (J1 stands in for the ground link); the link monitor (`LINK_STATE`, `UNANSWERED`) runs on the laptop, because the flight software has no payload link watchdog yet; the Pi's payload application is a stand-in, so its temperature, storage, attitude requests and bulk data are placeholders or test patterns.

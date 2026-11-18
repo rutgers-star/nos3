@@ -30,6 +30,53 @@ static void MGR_RecordModeCommandError(void)
     MGR_AppData.HkTelemetryPkt.CommandErrorCount++;
 }
 
+static void MGR_PublishHousekeeping(void)
+{
+    CFE_MSG_Message_t *hk     = CFE_MSG_PTR(MGR_AppData.HkTelemetryPkt.TlmHeader);
+    CFE_MSG_Message_t *config = CFE_MSG_PTR(MGR_AppData.ModeConfig.TlmHeader);
+
+    CFE_SB_TimeStampMsg(hk);
+    CFE_SB_TransmitMsg(hk, true);
+    CFE_SB_TimeStampMsg(config);
+    CFE_SB_TransmitMsg(config, true);
+}
+
+static void MGR_ReportModeDispatchFailure(void)
+{
+    if (MGR_AppData.ModeConfig.Failed != 0)
+    {
+        CFE_EVS_SendEvent(MGR_MODE_DISPATCH_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "MGR: Mode [%u] output dispatch failed, mask=0x%08lX",
+                          (unsigned int)MGR_AppData.ModeConfig.SpacecraftMode,
+                          (unsigned long)MGR_AppData.ModeConfig.Failed);
+    }
+}
+
+static bool MGR_TransitionMode(uint8 mode)
+{
+    uint8 previous_mode = MGR_AppData.HkTelemetryPkt.SpacecraftMode;
+
+    if (mode == previous_mode)
+    {
+        return true;
+    }
+
+    MGR_ApplyModeOutputs(mode);
+    MGR_ReportModeDispatchFailure();
+    if (mode == MGR_SCIENCE_MODE && MGR_AppData.ModeConfig.Failed != 0)
+    {
+        /* Restore the previous requests before any consumer can see Experiment permission. */
+        MGR_ApplyModeOutputs(previous_mode);
+        MGR_ReportModeDispatchFailure();
+        return false;
+    }
+
+    MGR_AppData.HkTelemetryPkt.SpacecraftMode = mode;
+    MGR_PublishHousekeeping();
+    MGR_SaveHkFile();
+    return true;
+}
+
 /*
 ** Application entry point and main process loop
 */
@@ -49,6 +96,14 @@ void MGR_AppMain(void)
     if (status != CFE_SUCCESS)
     {
         MGR_AppData.RunStatus = CFE_ES_RunStatus_APP_ERROR;
+    }
+    else
+    {
+        /* Allow consumers to subscribe before the initial configuration and housekeeping are sent. */
+        CFE_ES_WaitForStartupSync(10000);
+        MGR_ApplyModeOutputs(MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+        MGR_ReportModeDispatchFailure();
+        MGR_PublishHousekeeping();
     }
 
     /*
@@ -160,6 +215,8 @@ int32 MGR_AppInit(void)
     ** This function will also set some values such as SpacecraftMode if necessary.
     */
     MGR_RestoreHkFile();
+    CFE_MSG_Init(CFE_MSG_PTR(MGR_AppData.ModeConfig.TlmHeader), CFE_SB_ValueToMsgId(MGR_MODE_CFG_TLM_MID),
+                 sizeof(MGR_AppData.ModeConfig));
 
     /*
     ** Always reset all counters during application initialization
@@ -285,12 +342,23 @@ void MGR_ProcessGroundCommand(void)
                                       "MGR: SET_MODE blocked by safe latch; mode remains [%d]",
                                       MGR_AppData.HkTelemetryPkt.SpacecraftMode);
                 }
-                else
+#if !MGR_CFG_NOS3_MODE_OUTPUTS
+                else if (mode_cmd->U8 == MGR_SCIENCE_MODE || mode_cmd->U8 == MGR_SCIENCE_REBOOT_MODE)
                 {
-                    MGR_AppData.HkTelemetryPkt.SpacecraftMode = mode_cmd->U8;
-                    MGR_SaveHkFile();
+                    MGR_RecordModeCommandError();
+                    CFE_EVS_SendEvent(MGR_CMD_SETMODE_ERR_EID, CFE_EVS_EventType_ERROR,
+                                      "MGR: Experiment blocked; flight mode outputs are unmapped");
+                }
+#endif
+                else if (MGR_TransitionMode(mode_cmd->U8))
+                {
                     CFE_EVS_SendEvent(MGR_CMD_SETMODE_INF_EID, CFE_EVS_EventType_INFORMATION,
                                       "MGR: Set mode command received [%d]", MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+                }
+                else
+                {
+                    MGR_RecordModeCommandError();
+                    MGR_PublishHousekeeping();
                 }
             }
             break;
@@ -304,16 +372,14 @@ void MGR_ProcessGroundCommand(void)
                 if ((MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE) ||
                     (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_REBOOT_MODE))
                 {
-                    MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_SCIENCE_REBOOT_MODE;
-                    MGR_SaveHkFile();
+                    MGR_TransitionMode(MGR_SCIENCE_REBOOT_MODE);
                     CFE_EVS_SendEvent(MGR_CMD_REBOOT_PREP_INF_EID, CFE_EVS_EventType_INFORMATION,
                                       "MGR: Reboot prep commanded, mode now SCIENCE_REBOOT_MODE [%d]",
                                       MGR_AppData.HkTelemetryPkt.SpacecraftMode);
                 }
                 else
                 {
-                    MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_SAFE_REBOOT_MODE;
-                    MGR_SaveHkFile();
+                    MGR_TransitionMode(MGR_SAFE_REBOOT_MODE);
                     CFE_EVS_SendEvent(MGR_CMD_REBOOT_PREP_INF_EID, CFE_EVS_EventType_INFORMATION,
                                       "MGR: Reboot prep commanded, mode now SAFE_REBOOT_MODE [%d]",
                                       MGR_AppData.HkTelemetryPkt.SpacecraftMode);
@@ -450,8 +516,7 @@ void MGR_ProcessGroundCommand(void)
                 if (MGR_IsSafeMode(MGR_AppData.HkTelemetryPkt.SpacecraftMode))
                 {
                     uint8 previous_mode = MGR_AppData.HkTelemetryPkt.SpacecraftMode;
-                    MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_IDLE_MODE;
-                    MGR_SaveHkFile();
+                    MGR_TransitionMode(MGR_IDLE_MODE);
                     CFE_EVS_SendEvent(MGR_CMD_EXITSAFE_INF_EID, CFE_EVS_EventType_INFORMATION,
                                       "MGR: EXIT_SAFE accepted; mode [%d] -> IDLE [%d]", previous_mode, MGR_IDLE_MODE);
                 }
@@ -517,19 +582,20 @@ void MGR_ProcessTelemetryRequest(void)
 */
 void MGR_ReportHousekeeping(void)
 {
-    OS_time_t temp_time;
+    OS_time_t temp_time = {0};
 
     /* Update stored time */
-    OS_GetLocalTime(&temp_time);
-    MGR_AppData.HkTelemetryPkt.TimeTics = temp_time.ticks;
+    if (OS_GetLocalTime(&temp_time) == OS_SUCCESS)
+    {
+        MGR_AppData.HkTelemetryPkt.TimeTics = temp_time.ticks;
+    }
 
     /* Time stamp and publish housekeeping telemetry */
-    CFE_SB_TimeStampMsg((CFE_MSG_Message_t *)&MGR_AppData.HkTelemetryPkt);
-    CFE_SB_TransmitMsg((CFE_MSG_Message_t *)&MGR_AppData.HkTelemetryPkt, true);
+    MGR_PublishHousekeeping();
 
     /* Save Hk file*/
     MGR_SaveHkFile();
-    OS_printf("MGR: TimeTics = %ld \n", MGR_AppData.HkTelemetryPkt.TimeTics);
+    OS_printf("MGR: TimeTics = %lld \n", (long long)MGR_AppData.HkTelemetryPkt.TimeTics);
 
     return;
 }

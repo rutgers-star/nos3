@@ -64,7 +64,8 @@ if(MK3_PROFILE STREQUAL "star")
   )
 elseif(MK3_PROFILE STREQUAL "link")
   # The link startup script starts MGR and payload_if alongside the lab apps.
-  list(APPEND cpu1_APPLIST hwlib mgr/fsw/cfs payload_if/fsw/cfs)
+  # mk3_progress is an opt-in Linux bench probe, packaged alongside those apps.
+  list(APPEND cpu1_APPLIST hwlib mgr/fsw/cfs payload_if/fsw/cfs mk3_progress/fsw/cfs)
   set(cpu1_FILELIST)
   # payload_if includes MGR headers, and the TO_LAB table subscribes to MGR housekeeping.
   set(APPLICATION_PLATFORM_INC_LIST

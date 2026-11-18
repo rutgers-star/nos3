@@ -12,7 +12,7 @@ mk3_sbtool="$mk3_build/exe/bin/sbtool"
 case "$mk3_profile" in
     base) mk3_expected_modules=(ci_lab to_lab) ;;
     star) mk3_expected_modules=(ci_lab to_lab hwlib generic_eps tmp100 thermal_control payload_if raspberry_pi mgr) ;;
-    link) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if) ;;
+    link) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if mk3_progress) ;;
 esac
 # Debian's cross toolchain keeps the target C library outside a sysroot, and its other target
 # libraries (libsocketcan) under the multiarch directory
@@ -99,6 +99,12 @@ mkdir -p "$mk3_stage"
 cp -a "$mk3_cpu" "$mk3_stage/cpu1"
 mkdir "$mk3_stage/bin"
 cp -a "$mk3_sbtool" "$mk3_stage/bin/sbtool"
+mk3_checksum_dirs=(cpu1 bin)
+if [[ "$mk3_profile" == link ]]; then
+    mkdir "$mk3_stage/boot"
+    cp "$mk3_repo/scripts/mk3/boot/spicesat-cfs.service" "$mk3_stage/boot/"
+    mk3_checksum_dirs+=(boot)
+fi
 # Unstripped, the package is too big to copy over the board's debug console (about 2.5 KB/s);
 # the build tree keeps the symbols
 if [[ -n "$mk3_strip" ]]; then
@@ -149,14 +155,16 @@ mk3_startup=$(awk -F '[, ]+' '/^CFE_APP/ {printf "%s ", $2}' "$mk3_stage/cpu1/cf
         echo "raspberry_pi.so is legacy reference code, not the separate PayOBC service."
     fi
     if [[ "$mk3_profile" == link ]]; then
-        echo "payload_if starts on /dev/ttyS3 (J14). Start cFS only once pl-rs422.service is active."
+        echo "payload_if starts inhibited. J14 (/dev/ttyS3) can open only during Experiment."
+        echo "Do not enable Experiment on hardware until the flight mappings are verified."
         echo "MGR starts and stores its state in cpu1/cf/mgr.bin. Start from a writable release."
+        echo "boot/spicesat-cfs.service is an opt-in systemd unit for /data/spicesat/current."
         echo "bin/sbtool and scripts/mk3/bench drive it from the board's shell or from OpenC3."
     fi
 } > "$mk3_stage/README.txt"
 (
     cd "$mk3_stage"
-    find cpu1 bin -type f -print0 | sort -z | xargs -0 sha256sum
+    find "${mk3_checksum_dirs[@]}" -type f -print0 | sort -z | xargs -0 sha256sum
     sha256sum MANIFEST.txt
     sha256sum README.txt
 ) > "$mk3_stage/SHA256SUMS"

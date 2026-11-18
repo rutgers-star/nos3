@@ -26,15 +26,6 @@
 #define MGR_PIPE_DEPTH 32
 
 /*
-** Spacecraft Modes
-*/
-#define MGR_SAFE_MODE           1
-#define MGR_SAFE_REBOOT_MODE    2
-#define MGR_SCIENCE_MODE        3
-#define MGR_SCIENCE_REBOOT_MODE 4
-#define MGR_IDLE_MODE           5
-
-/*
 ** Science Status
 */
 #define SS_SCIENCE_OFF           0
@@ -62,6 +53,7 @@ typedef struct
     ** Each app defines its own packet which contains its OWN telemetry
     */
     MGR_Hk_tlm_t HkTelemetryPkt; /* MGR Housekeeping Telemetry Packet */
+    MGR_ModeCfg_tlm_t ModeConfig;
 
     /*
     ** Operational data  - not reported in housekeeping
@@ -95,5 +87,6 @@ void  MGR_ResetCounters(void);
 void  MGR_SaveHkFile(void);
 void  MGR_RestoreHkFile(void);
 int32 MGR_VerifyCmdLength(CFE_MSG_Message_t *msg, uint16 expected_length);
+void  MGR_ApplyModeOutputs(uint8 mode);
 
 #endif /* _MGR_APP_H_ */

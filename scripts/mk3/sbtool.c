@@ -17,6 +17,7 @@
  */
 #include <arpa/inet.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <stdint.h>
@@ -40,6 +41,7 @@
 #define PAYLOAD_IF_PAYOBC_TLM_MID 0x0862
 #define CFE_EVS_LONG_EVENT_MID    0x0808
 #define MGR_HK_TLM_MID           0x08F8
+#define MGR_MODE_CFG_TLM_MID     0x08F9
 
 #define CMD_HDR_LEN 8
 #define TLM_HDR_LEN 16
@@ -242,6 +244,11 @@ static int is_payobc_packet(const uint8_t *pkt, size_t len)
     return ((pkt[0] << 8) | pkt[1]) == PAYLOAD_IF_PAYOBC_TLM_MID && len >= TLM_HDR_LEN + 7;
 }
 
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static void print_packet(const uint8_t *pkt, size_t len)
 {
     uint16_t mid = (uint16_t)((pkt[0] << 8) | pkt[1]);
@@ -263,6 +270,14 @@ static void print_packet(const uint8_t *pkt, size_t len)
 
         printf("  MGR HK: cmd_err=%u cmd=%u mode=%u boots=%u anomalous_boots=%u", p[0], p[1], p[2], boot_count,
                anomalous_boot_count);
+    }
+    else if (mid == MGR_MODE_CFG_TLM_MID && len == TLM_HDR_LEN + 18)
+    {
+        const uint8_t *p = pkt + TLM_HDR_LEN;
+
+        printf("  MGR MODE CFG: mode=%u attitude=%u desired=0x%08" PRIX32 " mapped=0x%08" PRIX32
+               " sent=0x%08" PRIX32 " failed=0x%08" PRIX32,
+               p[17], p[16], le32(p), le32(p + 4), le32(p + 8), le32(p + 12));
     }
     else if (is_payobc_packet(pkt, len))
     {

@@ -23,4 +23,9 @@
 #define MGR_CFG_RESTORE_LOCAL_TIME 1
 #endif
 
+/* Hardware bindings remain disabled until the mission wiring is verified. */
+#ifndef MGR_CFG_NOS3_MODE_OUTPUTS
+#define MGR_CFG_NOS3_MODE_OUTPUTS 0
+#endif
+
 #endif /* _MGR_PLATFORM_CFG_H_ */

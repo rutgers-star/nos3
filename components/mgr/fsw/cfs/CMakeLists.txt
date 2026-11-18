@@ -7,6 +7,7 @@ include_directories(public_inc)
 include_directories(mission_inc)
 include_directories(platform_inc)
 include_directories(src)
+include_directories(${APPLICATION_PLATFORM_INC_LIST})
 
 include_directories(../shared)
 include_directories(${hwlib_MISSION_DIR}/fsw/public_inc)

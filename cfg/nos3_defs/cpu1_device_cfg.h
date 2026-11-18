@@ -23,6 +23,9 @@
 */
 
 #ifndef _cpu1_device_cfg_
+#ifndef MGR_CFG_NOS3_MODE_OUTPUTS
+#define MGR_CFG_NOS3_MODE_OUTPUTS 1
+#endif
 #define _cpu1_device_cfg_
 
 /*

@@ -16,7 +16,7 @@ bench() {
     cat << EOF
 cFS package: $STAR_PKG
   status          health check: J14, cFS, telemetry recorder, J14 byte counters
-  cfs_start       start cFS, turn on its telemetry, enable payload_if on J14 (/dev/ttyS3)
+  cfs_start       start cFS and turn on SOH telemetry
   cfs_stop        stop cFS (closes J14)
   mon_start       start recording all telemetry to $TLM_LOG
   mon             watch that recording live (Ctrl-C stops watching, recording continues)
@@ -57,10 +57,6 @@ cfs_start() {
         fi
         return 0
     fi
-    if [ ! -e /dev/ttyS3 ] || [ "$(systemctl is-active pl-rs422)" != active ]; then
-        echo "J14 is not available (pl-rs422 is not active). See the bench guide, J14 section."
-        return 1
-    fi
     echo "cFS package: $STAR_PKG"
     (cd "$STAR_PKG/cpu1" && exec ./core-cpu1 -R PO > "$CFS_LOG" 2>&1) &
     local i=0
@@ -73,9 +69,7 @@ cfs_start() {
         sleep 1
     done
     "$SBTOOL" to-enable > /dev/null
-    "$SBTOOL" cmd 0x1850 2 > /dev/null
-    sleep 1
-    echo "cFS running (pid $(pidof core-cpu1)); $(grep -o 'PAYLOAD_IF: Device enabled.*' "$CFS_LOG" | tail -n 1)"
+    echo "cFS running (pid $(pidof core-cpu1)); MGR controls whether the payload link may open."
 }
 
 cfs_stop() {

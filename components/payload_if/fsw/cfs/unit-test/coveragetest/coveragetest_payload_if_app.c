@@ -1428,12 +1428,50 @@ void Test_PAYLOAD_IF_ReportHousekeeping_ReflectsCounters(void)
 void Payload_if_UT_Setup(void)
 {
     UT_ResetState(0);
+    /* Existing protocol tests operate on a permitted link. */
+    PAYLOAD_IF_AppData.ExperimentAllowed = true;
 }
 
 /*
  * Teardown function after every test
  */
 void Payload_if_UT_TearDown(void) {}
+
+static void Test_PAYLOAD_IF_ModeInhibit(void)
+{
+    const uint8     packet[7] = {0x10, 0x10, 0xC0, 0x00, 0, 0, 0};
+    MGR_Hk_tlm_t    mgr = {0};
+    size_t          length = sizeof(mgr);
+
+    PAYLOAD_IF_AppData.MsgPtr = (CFE_MSG_Message_t *)&mgr;
+    PAYLOAD_IF_AppData.HkTelemetryPkt.DeviceEnabled = PAYLOAD_IF_DEVICE_ENABLED;
+    mgr.SpacecraftMode = MGR_SAFE_REBOOT_MODE;
+    UT_SetDataBuffer(UT_KEY(CFE_MSG_GetSize), &length, sizeof(length), false);
+    PAYLOAD_IF_ProcessMgrHk();
+
+    UtAssert_BOOL_FALSE(PAYLOAD_IF_AppData.ExperimentAllowed);
+    UtAssert_INT32_EQ(PAYLOAD_IF_AppData.HkTelemetryPkt.DeviceEnabled, PAYLOAD_IF_DEVICE_DISABLED);
+    UtAssert_STUB_COUNT(uart_close_port, 1);
+
+    PAYLOAD_IF_Enable();
+    PAYLOAD_IF_SendPacketToPayload(packet, sizeof(packet));
+    UtAssert_INT32_EQ(PAYLOAD_IF_HandleDecodedFrame(), OS_ERROR);
+    PAYLOAD_IF_ReportDeviceTelemetry();
+    UtAssert_STUB_COUNT(uart_init_port, 0);
+    UtAssert_STUB_COUNT(uart_write_port, 0);
+    UtAssert_STUB_COUNT(CFE_SB_TransmitBuffer, 0);
+    UtAssert_STUB_COUNT(CFE_SB_TransmitMsg, 0);
+
+    /* Link SOH remains available while payload transport is inhibited. */
+    PAYLOAD_IF_ReportHousekeeping();
+    UtAssert_STUB_COUNT(CFE_SB_TransmitMsg, 1);
+
+    mgr.SpacecraftMode = MGR_SCIENCE_MODE;
+    UT_SetDataBuffer(UT_KEY(CFE_MSG_GetSize), &length, sizeof(length), false);
+    PAYLOAD_IF_ProcessMgrHk();
+    UtAssert_BOOL_TRUE(PAYLOAD_IF_AppData.ExperimentAllowed);
+    UtAssert_STUB_COUNT(uart_init_port, 1);
+}
 
 /*
  * Register the test cases to execute with the unit test tool
@@ -1475,4 +1513,5 @@ void UtTest_Setup(void)
     ADD_TEST(PAYLOAD_IF_ForwardToPayload_RevBPacket);
     ADD_TEST(PAYLOAD_IF_ForwardToPayload_Rejects);
     ADD_TEST(PAYLOAD_IF_HandleDecodedFrame_PublishesGroundWrapper);
+    ADD_TEST(PAYLOAD_IF_ModeInhibit);
 }

@@ -23,6 +23,10 @@ def expect(name, got, want):
         ok = False  # no telemetry yet: the value is None
     fails += (not ok)
     print(('PASS' if ok else 'FAIL'), name, '=', got)
+api('cmd', 'BUSOBC MGR_REQ_HK')
+time.sleep(1)
+if t('BUSOBC MGR_HK SPACECRAFT_MODE') != 'SCIENCE':
+    sys.exit('Payload rehearsal requires an approved Experiment (SCIENCE) mode. It never releases Safe.')
 if t('PAYOBC HEARTBEAT MET_MS') is None:
     sys.exit('No heartbeat in OpenC3 yet. Is sdr-link running, is SDR_LINK connected in CmdTlmServer, and is daemond running?')
 # Start from zero, whatever was clicked before this run

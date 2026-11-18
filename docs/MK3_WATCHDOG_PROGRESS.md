@@ -1,0 +1,94 @@
+# MK3 hardware watchdog discovery and cFS progress probe
+
+FSW-8 remains open. Confirm the live watchdog owner, the effective timeout and the physical busOBC reset path before selecting an interface. FSW-9 uses the same hardware reset run to verify automatic Safe startup. See the [Rev E RVM](https://docs.google.com/spreadsheets/d/1paqaMUJ77agVSauEICsr32fSxNOsj9gEF4DwlThXcM0/edit?gid=1294587388&range=A133:H134), [C&DH-FSW verification plan](https://docs.google.com/spreadsheets/d/1rCFQ4XCJsU5cspdpFYkFFPPmXmgvwLAuUGnhMFK4wvk/edit?gid=966785229) and [SDD](https://drive.google.com/file/d/15Y9JTZqXK5Ew4W_8GkqTfcf3-QKKEr0l/view).
+
+## Local GomSpace BSP findings
+
+| Evidence under `/home/swcaskey/nanocom-sdr-sdk` | Finding |
+| --- | --- |
+| `build/tmp/deploy/images/nanomind-z7030-nv3/devicetree/nanomind-z7000-nv3.dtb` | `watchdog0` points to `/amba/watchdog@f8005000`, compatible with `cdns,wdt-r1p2`, with `timeout-sec = <10>` and an interrupt. This DTB lacks `reset-on-timeout`. |
+| `build/tmp/work-shared/nanomind-z7030-nv3/kernel-source/drivers/watchdog/cadence_wdt.c` | The driver enables `RSTEN` when `reset-on-timeout` is present. With the local DTB it enables `IRQEN`; the interrupt handler logs `Watchdog timed out. Internal reset not enabled`. The Linux interface advertises timeout setting, keepalives and magic close. The hardware reload value is quantized from the clock/prescaler. The driver supplies no time-left or reset-cause callback. |
+| `build/tmp/work-shared/nanomind-z7030-nv3/kernel-build-artifacts/.config` | Cadence watchdog and watchdog core are built in, including kernel handling of a boot-enabled watchdog. Watchdog sysfs attributes and kernel-default `nowayout` are disabled in this config. Use the live outputs to assess what the running board exposes and who owns it. |
+| `meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv2.dtsi` and the BSP `fm33256b` driver | The NV2 description declares a Cypress FM33256B. The built Linux MFD driver provides RTC and FRAM children. Check the live NV3 RTC and its driver via sysfs. The BSP sources reviewed do not establish an external watchdog interface or external reset routing. |
+| Local payload root filesystem `/etc/systemd/system.conf` and `meta-gomspace/meta-nanomind-distro/recipes-application/libgsutil/libgsutil.inc` | The image's config template leaves `RuntimeWatchdogSec` commented out. The vendor library can compile systemd service-watchdog support. Inspect live settings, services and open file descriptors for actual Linux ownership. |
+
+The stock [pc-linux cFS PSP watchdog hooks](../fsw/psp/fsw/pc-linux/src/cfe_psp_watchdog.c) do not control hardware. The bench Pi link watchdog supervises communications across J14. The Cadence 10-second DT setting and the SDD 10-second design value are inputs to confirm on the live board. Measure elapsed intervals with a monotonic clock and record the result for Rev E. Investigate RTC wall time separately.
+
+The P60 PDU-200 has separate ground, bus and CSP ping watchdogs. The CSP ping watchdog can cycle a configured output after missed replies. To evaluate that external option, confirm the installed PDU firmware and watchdog configuration, the as-built busOBC output and ownership of the ping responder. A responder that continues answering while cFS is hung cannot provide FSW-8 evidence. [GomSpace NanoPower P60 PDU-200 manual, §§4.6–4.8](https://gomspace.com/wp-content/uploads/2025/09/Manual-NanoPower-P60-PDU-200.pdf)
+
+## Observations from the physical MK3
+
+The read-only J2 session showed kernel `4.14.0-adi` on ARMv7, two Linux device nodes (`/dev/watchdog` and `/dev/watchdog0`), and `watchdog0` bound to `cdns-wdt`. The live node also lacked `reset-on-timeout`. The kernel reported a 10-second driver timeout at initialization. No watchdog sysfs attributes or userspace watchdog descriptors appeared in the supplied snapshot. systemd reported `RuntimeWatchdogUSec=0` and `RebootWatchdogUSec=1min`. No cFS startup unit appeared in the filtered unit list, and the generated `data.mount` was active. The RTC node was absent and the kernel reported `hctosys: unable to open rtc device (rtc0)`. The evidence establishes driver binding and the boot timeout setting. Effective expiry, ownership at arming time, RTC provisioning, and a physical reset route remain open.
+
+## Read-only board discovery
+
+On the OBC shell reached by J2 SSH, run the block below and capture the complete output. The commands inspect device-node metadata, kernel properties and descriptor links with no watchdog or RTC character-device access.
+
+```sh
+uname -a
+cat /proc/1/comm /proc/sys/kernel/random/boot_id
+ls -l /dev/watchdog* /dev/rtc* 2>/dev/null
+for d in /sys/class/watchdog/watchdog* /sys/class/rtc/rtc*; do
+  [ -e "$d" ] || continue
+  echo "--- $d"; readlink -f "$d/device/driver"
+  for n in identity state status bootstatus timeout min_timeout max_timeout nowayout name hctosys; do
+    [ -r "$d/$n" ] && { printf '%s=' "$n"; cat "$d/$n"; }
+  done
+done
+a=/proc/device-tree/aliases/watchdog0
+if [ -r "$a" ]; then
+  d=/proc/device-tree$(tr -d '\000' < "$a")
+  echo "--- $d"
+  [ ! -r "$d/compatible" ] || tr '\000' '\n' < "$d/compatible"
+  [ ! -r "$d/timeout-sec" ] || { printf 'timeout-sec (big-endian bytes) '; od -An -tu1 "$d/timeout-sec"; }
+  if [ -e "$d/reset-on-timeout" ]; then echo reset-on-timeout=present; else echo reset-on-timeout=absent; fi
+fi
+echo '--- open watchdog descriptors'
+for f in /proc/[0-9]*/fd/*; do
+  case "$(readlink "$f" 2>/dev/null)" in
+    *watchdog*) p=${f%/fd/*}; printf '%s ' "$f"; cat "$p/comm" 2>/dev/null ;;
+  esac
+done
+echo '--- watchdog and cFS services'
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl show -p RuntimeWatchdogUSec -p RebootWatchdogUSec -p ShutdownWatchdogUSec
+  systemctl list-unit-files --no-pager | grep -Ei 'watchdog|cfs|spice|rc-local' || true
+fi
+echo '--- kernel and prior boot reset/RTC logs'
+dmesg | grep -Ei 'watchdog|wdt|rtc|reset.cause|reboot' || true
+if command -v journalctl >/dev/null 2>&1; then
+  journalctl -k -b -1 --no-pager 2>&1 | grep -Ei 'watchdog|wdt|rtc|reset.cause|reboot|journal|boot' || true
+fi
+```
+
+If the live configuration also lacks `reset-on-timeout`, get GomSpace's supported reset-capable watchdog/boot configuration for this board revision and the corresponding reset-route evidence. If it is present, confirm which system reset it drives, what remains powered, and which owner will arm and service it. Record constraints on program exit, timeout changes, shutdown and disarming. Obtain an as-run J1 serial log and a changed kernel boot ID with no manual restart for the FSW-8 hardware proof. Record reset cause when exposed by the vendor bootloader, kernel or platform telemetry.
+
+## Optional cFS progress probe for Linux development
+
+The `link` package includes `mk3_progress.so`. Its normal startup script leaves the app unloaded. The app sends a UNIX datagram only when cFE Executive Services and MGR each process housekeeping traffic and the reply advances the source's CCSDS sequence count. A blocked app, duplicate reply, or expired monotonic wait suppresses that cycle's report. This covers the ES, Software Bus and MGR request paths. It is an experimental diagnostic, and periodic MGR housekeeping can write its existing state file. Before using this design for sustained servicing, account for storage writes, scheduler margins, independent fault paths and operating restrictions.
+
+On a disposable Linux or QEMU development release, verify `SHA256SUMS`, then add this line before the first `!` in the copy's `cpu1/cf/cfe_es_startup.scr`:
+
+```text
+CFE_APP, mk3_progress, MK3_ProgressMain, MK3_PROGRESS, 88, 32768, 0x0, 0;
+```
+
+From that copy's `cpu1` directory, run a receiver and launch cFS with the same private socket path. The image needs Python 3 with its `socket` module for this receiver example.
+
+```sh
+export MK3_PROGRESS_SOCKET=$(mktemp -d /tmp/mk3-progress.XXXXXX)/report.sock
+python3 -u - <<'PY' &
+import os
+import socket
+
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as listener:
+    listener.bind(os.environ['MK3_PROGRESS_SOCKET'])
+    while True:
+        print(listener.recv(128).decode('ascii').rstrip())
+PY
+./core-cpu1
+```
+
+The fields are `mk3-progress-v1`, monotonic milliseconds, cFE ES HK sequence and MGR HK sequence. On a disposable virtual run only, suspending the cFS process with `SIGSTOP` stops new reports. Continuing it resumes them after both apps respond. To run the host progression-gate regression from the repository root, use `bash scripts/mk3/test_progress.sh`.
+
+An eventual watchdog owner would need a protected local socket, peer credential and expected cFS PID checks, freshness checks, and a verified failure policy before crediting progress. The probe itself has no watchdog access or reset logic.

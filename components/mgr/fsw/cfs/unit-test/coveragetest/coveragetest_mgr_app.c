@@ -487,8 +487,75 @@ void Test_MGR_SafeModeLatch(void)
 
     /* Preserve the existing autonomous SCIENCE_REBOOT -> SCIENCE path outside the latch. */
     MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_SCIENCE_REBOOT_MODE;
+#if MGR_CFG_NOS3_MODE_OUTPUTS
     SendModeTestCommand(MGR_CMD_MID, MGR_SET_MODE_CC, sizeof(MGR_U8_cmd_t), MGR_SCIENCE_MODE, MGR_CMD_SETMODE_INF_EID);
     UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SCIENCE_MODE);
+#else
+    SendModeTestCommand(MGR_CMD_MID, MGR_SET_MODE_CC, sizeof(MGR_U8_cmd_t), MGR_SCIENCE_MODE, MGR_CMD_SETMODE_ERR_EID);
+    UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SCIENCE_REBOOT_MODE);
+#endif
+}
+
+void Test_MGR_ModeConfig(void)
+{
+    const uint32 always_on = MGR_CFG_BUS_OBC | MGR_CFG_SOH_STORAGE | MGR_CFG_IMU | MGR_CFG_MAGNETOMETER |
+                             MGR_CFG_HEATER_CONTROL | MGR_CFG_GROUND_COMMAND | MGR_CFG_SOH_DOWNLINK | MGR_CFG_EPS;
+    const struct
+    {
+        uint8 Mode;
+        uint8 Attitude;
+        uint32 DesiredOn;
+    } cases[] = {
+        {MGR_SAFE_MODE, MGR_ATTITUDE_COARSE_SUN, MGR_CFG_MAGNETORQUERS},
+        {MGR_SAFE_REBOOT_MODE, MGR_ATTITUDE_COARSE_SUN, MGR_CFG_MAGNETORQUERS},
+        {MGR_SCIENCE_REBOOT_MODE, MGR_ATTITUDE_COARSE_SUN, MGR_CFG_MAGNETORQUERS},
+        {MGR_IDLE_MODE, MGR_ATTITUDE_FINE_SUN,
+         MGR_CFG_EXPERIMENT_STORE | MGR_CFG_REACTION_WHEELS | MGR_CFG_MAGNETORQUERS | MGR_CFG_STAR_TRACKER |
+             MGR_CFG_EXPERIMENT_ACCESS},
+        {MGR_SCIENCE_MODE, MGR_ATTITUDE_SLEW,
+         MGR_CFG_PAY_OBC | MGR_CFG_PAY_LINK | MGR_CFG_EXPERIMENT_STORE | MGR_CFG_REACTION_WHEELS | MGR_CFG_DCE |
+             MGR_CFG_MSS_LSS},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        uint32 mapped = 0;
+
+        MGR_ApplyModeOutputs(cases[i].Mode);
+        UtAssert_UINT8_EQ(MGR_AppData.ModeConfig.SpacecraftMode, cases[i].Mode);
+        UtAssert_UINT8_EQ(MGR_AppData.ModeConfig.Attitude, cases[i].Attitude);
+        UtAssert_UINT32_EQ(MGR_AppData.ModeConfig.DesiredOn, always_on | cases[i].DesiredOn);
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+        mapped = MGR_CFG_REACTION_WHEELS | MGR_CFG_MAGNETORQUERS | MGR_CFG_STAR_TRACKER | MGR_CFG_IMU |
+                 MGR_CFG_MAGNETOMETER | MGR_CFG_HEATER_CONTROL;
+        if (cases[i].Attitude == MGR_ATTITUDE_COARSE_SUN)
+        {
+            mapped |= MGR_CFG_ATTITUDE_COMMAND;
+        }
+#endif
+        UtAssert_UINT32_EQ(MGR_AppData.ModeConfig.Mapped, mapped);
+        UtAssert_UINT32_EQ(MGR_AppData.ModeConfig.Sent, mapped);
+        UtAssert_UINT32_EQ(MGR_AppData.ModeConfig.Failed, 0);
+    }
+}
+
+void Test_MGR_ExperimentInterlock(void)
+{
+    MGR_ResetCounters();
+    MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_IDLE_MODE;
+    MGR_ApplyModeOutputs(MGR_IDLE_MODE);
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+    /* Failure dispatching one wheel command denies Experiment and reapplies Idle. */
+    UT_SetDeferredRetcode(UT_KEY(CFE_SB_TransmitMsg), 1, CFE_SB_BAD_ARGUMENT);
+    SendModeTestCommand(MGR_CMD_MID, MGR_SET_MODE_CC, sizeof(MGR_U8_cmd_t), MGR_SCIENCE_MODE,
+                        MGR_MODE_DISPATCH_ERR_EID);
+#else
+    SendModeTestCommand(MGR_CMD_MID, MGR_SET_MODE_CC, sizeof(MGR_U8_cmd_t), MGR_SCIENCE_MODE, MGR_CMD_SETMODE_ERR_EID);
+#endif
+    UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_IDLE_MODE);
+    UtAssert_UINT8_EQ(MGR_AppData.ModeConfig.SpacecraftMode, MGR_IDLE_MODE);
+    UtAssert_UINT32_EQ(MGR_AppData.ModeConfig.DesiredOn & MGR_CFG_PAY_LINK, 0);
+    UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.CommandErrorCount, 1);
 }
 
 static int32 ClearPacketOnInit(void *UserObj, int32 StubRetcode, uint32 CallCount, const UT_StubContext_t *Context)
@@ -527,6 +594,16 @@ void Test_MGR_RestoreSafeModeLatch(void)
     UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SAFE_REBOOT_MODE);
 
     UT_SetDeferredRetcode(UT_KEY(OS_OpenCreate), 1, OS_ERROR);
+    MGR_RestoreHkFile();
+    UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SAFE_REBOOT_MODE);
+
+    Saved.SpacecraftMode = MGR_SCIENCE_MODE;
+    UT_SetDataBuffer(UT_KEY(OS_TimedRead), &Saved, sizeof(Saved), false);
+    MGR_RestoreHkFile();
+    UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SAFE_REBOOT_MODE);
+
+    Saved.SpacecraftMode = MGR_IDLE_MODE;
+    UT_SetDataBuffer(UT_KEY(OS_TimedRead), &Saved, sizeof(Saved), false);
     MGR_RestoreHkFile();
     UtAssert_UINT8_EQ(MGR_AppData.HkTelemetryPkt.SpacecraftMode, MGR_SAFE_REBOOT_MODE);
 
@@ -581,12 +658,12 @@ void Test_MGR_ReportHousekeeping(void)
     MGR_ReportHousekeeping();
 
     /* Confirm message sent*/
-    UtAssert_True(UT_GetStubCount(UT_KEY(CFE_SB_TransmitMsg)) == 1, "CFE_SB_TransmitMsg() called once");
+    UtAssert_UINT32_EQ(UT_GetStubCount(UT_KEY(CFE_SB_TransmitMsg)), 2);
     UtAssert_True(MsgSend == &MGR_AppData.HkTelemetryPkt.TlmHeader.Msg,
                   "CFE_SB_TransmitMsg() address matches expected");
 
     /* Confirm timestamp msg address */
-    UtAssert_True(UT_GetStubCount(UT_KEY(CFE_SB_TimeStampMsg)) == 1, "CFE_SB_TimeStampMsg() called once");
+    UtAssert_UINT32_EQ(UT_GetStubCount(UT_KEY(CFE_SB_TimeStampMsg)), 2);
     UtAssert_True(MsgTimestamp == &MGR_AppData.HkTelemetryPkt.TlmHeader.Msg,
                   "CFE_SB_TimeStampMsg() address matches expected");
 }
@@ -653,6 +730,8 @@ void UtTest_Setup(void)
     ADD_TEST(MGR_ProcessCommandPacket);
     ADD_TEST(MGR_ProcessGroundCommand);
     ADD_TEST(MGR_SafeModeLatch);
+    ADD_TEST(MGR_ModeConfig);
+    ADD_TEST(MGR_ExperimentInterlock);
     ADD_TEST(MGR_RestoreSafeModeLatch);
     ADD_TEST(MGR_SaveSafeModeFailure);
     ADD_TEST(MGR_ReportHousekeeping);

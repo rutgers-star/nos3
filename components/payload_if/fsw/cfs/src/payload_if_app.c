@@ -180,6 +180,7 @@ int32 PAYLOAD_IF_AppInit(void)
     ** leaves its loop, so Disable can wait for it before closing the UART.
     */
     PAYLOAD_IF_AppData.RxTaskRunning = false;
+    PAYLOAD_IF_AppData.ExperimentAllowed = false;
     status = OS_BinSemCreate(&PAYLOAD_IF_AppData.RxTaskExitSem, PAYLOAD_IF_RX_EXIT_SEM_NAME, 0, 0);
     if (status != OS_SUCCESS)
     {
@@ -483,6 +484,11 @@ void PAYLOAD_IF_ReportHousekeeping(void)
 */
 void PAYLOAD_IF_ReportDeviceTelemetry(void)
 {
+    if (!PAYLOAD_IF_AppData.ExperimentAllowed)
+    {
+        return;
+    }
+
     /*
     ** Device telemetry is now received asynchronously by RxTask when a
     ** 0x011 payload telemetry packet arrives from the PayOBC, and published
@@ -543,11 +549,40 @@ void PAYLOAD_IF_SetHkPeriod(void)
 */
 void PAYLOAD_IF_ProcessMgrHk(void)
 {
-    MGR_Hk_tlm_t *pMsg = (MGR_Hk_tlm_t *)PAYLOAD_IF_AppData.MsgPtr;
+    const MGR_Hk_tlm_t *pMsg = (const MGR_Hk_tlm_t *)PAYLOAD_IF_AppData.MsgPtr;
+    size_t              length = 0;
+    bool                allowed = false;
+    bool                was_allowed;
 
-    PAYLOAD_IF_AppData.DevicePkt.PassNumber   = pMsg->SciPassCount;
-    PAYLOAD_IF_AppData.DevicePkt.RegionStatus = pMsg->ScienceStatus;
-    return;
+    if (CFE_MSG_GetSize(PAYLOAD_IF_AppData.MsgPtr, &length) == CFE_SUCCESS && length == sizeof(*pMsg))
+    {
+        PAYLOAD_IF_AppData.DevicePkt.PassNumber   = pMsg->SciPassCount;
+        PAYLOAD_IF_AppData.DevicePkt.RegionStatus = pMsg->ScienceStatus;
+        allowed = pMsg->SpacecraftMode == MGR_SCIENCE_MODE;
+    }
+
+    was_allowed = atomic_exchange(&PAYLOAD_IF_AppData.ExperimentAllowed, allowed);
+    if (!allowed && PAYLOAD_IF_AppData.HkTelemetryPkt.DeviceEnabled == PAYLOAD_IF_DEVICE_ENABLED)
+    {
+        PAYLOAD_IF_Disable();
+    }
+    else if (allowed && !was_allowed && PAYLOAD_IF_AppData.HkTelemetryPkt.DeviceEnabled == PAYLOAD_IF_DEVICE_DISABLED)
+    {
+        PAYLOAD_IF_Enable();
+    }
+}
+
+static bool PAYLOAD_IF_AllowCommand(void)
+{
+    if (PAYLOAD_IF_AppData.ExperimentAllowed)
+    {
+        return true;
+    }
+
+    PAYLOAD_IF_AppData.HkTelemetryPkt.CommandErrorCount++;
+    CFE_EVS_SendEvent(PAYLOAD_IF_MODE_INHIBIT_EID, CFE_EVS_EventType_ERROR,
+                      "PAYLOAD_IF: Payload command inhibited outside Experiment mode");
+    return false;
 }
 
 /*
@@ -579,6 +614,11 @@ void PAYLOAD_IF_ResetCounters(void)
 void PAYLOAD_IF_Enable(void)
 {
     int32 status = OS_SUCCESS;
+
+    if (!PAYLOAD_IF_AllowCommand())
+    {
+        return;
+    }
 
     /* Do any necessary checks, confirm that device is currently disabled */
     if (PAYLOAD_IF_AppData.HkTelemetryPkt.DeviceEnabled == PAYLOAD_IF_DEVICE_DISABLED)
@@ -730,6 +770,11 @@ void PAYLOAD_IF_SendPacketToPayload(const uint8 *Packet, size_t Length)
     size_t  frame_size;
     int32   bytes_written;
 
+    if (!PAYLOAD_IF_AllowCommand())
+    {
+        return;
+    }
+
     if (Length < PL_MIN_BODY_LEN || Length > PL_MAX_BODY_LEN)
     {
         PAYLOAD_IF_AppData.HkTelemetryPkt.CommandErrorCount++;
@@ -845,6 +890,11 @@ int32 PAYLOAD_IF_HandleDecodedFrame(void)
 {
     plframe_decode_ctx_t *ctx = &PAYLOAD_IF_AppData.DecodeCtx;
     uint16_t apid;
+
+    if (!PAYLOAD_IF_AppData.ExperimentAllowed)
+    {
+        return OS_ERROR;
+    }
 
     /* Version 000 and a CCSDS length that agrees with the frame body */
     if (!PAYLOAD_IF_IsCompleteCcsdsPacket(ctx->body, ctx->body_len))
