@@ -88,5 +88,6 @@ void  MGR_SaveHkFile(void);
 void  MGR_RestoreHkFile(void);
 int32 MGR_VerifyCmdLength(CFE_MSG_Message_t *msg, uint16 expected_length);
 void  MGR_ApplyModeOutputs(uint8 mode);
+uint8 MGR_SelectBootMode(uint8 saved_mode, bool canonical_safe);
 
 #endif /* _MGR_APP_H_ */

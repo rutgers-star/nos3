@@ -98,6 +98,19 @@ typedef struct
 
 } MGR_U8_cmd_t;
 
+/* The watchdog probe supplies a challenge and accepts only its matching reply. */
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CmdHeader;
+    uint32                  Challenge;
+} MGR_WatchdogReq_cmd_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TlmHeader;
+    uint32                    Challenge;
+} MGR_WatchdogAck_tlm_t;
+
 /*
 ** MGR housekeeping type definition
 */

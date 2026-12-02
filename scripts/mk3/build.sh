@@ -121,6 +121,10 @@ cmake --build "$mk3_build" --target mission-install --parallel "${MK3_JOBS:-4}"
 # (scripts/mk3/bench); package.sh ships it in bin/
 mkdir -p "$mk3_build/exe/bin"
 "$MK3_CC" "${mk3_cc_flags[@]}" -O2 -Wall -Wextra -o "$mk3_build/exe/bin/sbtool" "$mk3_repo/scripts/mk3/sbtool.c"
+if [[ "$mk3_profile" == watchdog ]]; then
+    "$MK3_CC" "${mk3_cc_flags[@]}" -O2 -Wall -Wextra -o "$mk3_build/exe/bin/mk3-flight-supervisor" \
+        "$mk3_repo/scripts/mk3/watchdog/mk3-flight-supervisor.c"
+fi
 mk3_current_source=$(mk3_source_state)
 [[ "$mk3_current_source" == "$(< "$mk3_build/source-building.txt")" ]] || {
     echo "Source revision or tracked changes moved during the MK3 build; rerun build.sh" >&2; exit 2;

@@ -138,6 +138,12 @@ static void MGR_ApplyNos3Outputs(MGR_ModeCfg_tlm_t *config)
 }
 #endif
 
+uint8 MGR_SelectBootMode(uint8 saved_mode, bool canonical_safe)
+{
+    /* Persisted state cannot restore operational permissions after boot. */
+    return (canonical_safe || saved_mode == MGR_SAFE_MODE) ? MGR_SAFE_MODE : MGR_SAFE_REBOOT_MODE;
+}
+
 void MGR_ApplyModeOutputs(uint8 mode)
 {
     MGR_ModeCfg_tlm_t *config = &MGR_AppData.ModeConfig;

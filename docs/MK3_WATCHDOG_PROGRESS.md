@@ -1,12 +1,13 @@
 # MK3 hardware watchdog discovery and cFS progress probe
 
-FSW-8 remains open. Confirm the live watchdog owner, the effective timeout and the physical busOBC reset path before selecting an interface. FSW-9 uses the same hardware reset run to verify automatic Safe startup. See the [Rev E RVM](https://docs.google.com/spreadsheets/d/1paqaMUJ77agVSauEICsr32fSxNOsj9gEF4DwlThXcM0/edit?gid=1294587388&range=A133:H134), [C&DH-FSW verification plan](https://docs.google.com/spreadsheets/d/1rCFQ4XCJsU5cspdpFYkFFPPmXmgvwLAuUGnhMFK4wvk/edit?gid=966785229) and [SDD](https://drive.google.com/file/d/15Y9JTZqXK5Ew4W_8GkqTfcf3-QKKEr0l/view).
+FSW-8 and FSW-9 remain open. Confirm the reset path, timeout and maintenance disarm before approving the supervised candidate. The same hardware run verifies reset and automatic Safe startup. [Rev E RVM](https://docs.google.com/spreadsheets/d/1paqaMUJ77agVSauEICsr32fSxNOsj9gEF4DwlThXcM0/edit?gid=1294587388&range=A129:H130) · [C&DH-FSW verification plan](https://docs.google.com/spreadsheets/d/1rCFQ4XCJsU5cspdpFYkFFPPmXmgvwLAuUGnhMFK4wvk/edit?gid=966785229) · [SDD](https://drive.google.com/file/d/15Y9JTZqXK5Ew4W_8GkqTfcf3-QKKEr0l/view)
 
 ## Local GomSpace BSP findings
 
 | Evidence under `/home/swcaskey/nanocom-sdr-sdk` | Finding |
 | --- | --- |
 | `build/tmp/deploy/images/nanomind-z7030-nv3/devicetree/nanomind-z7000-nv3.dtb` | `watchdog0` points to `/amba/watchdog@f8005000`, compatible with `cdns,wdt-r1p2`, with `timeout-sec = <10>` and an interrupt. This DTB lacks `reset-on-timeout`. |
+| `meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/device-tree.bbappend` and `files/nanomind-z7000-nv3.dts` | The machine-specific recipe selects the NV3 DTS. It inherits `watchdog0` from the kernel's `zynq-7000.dtsi`. The [NV3-only candidate patch](../scripts/mk3/watchdog/bsp/0001-nv3-dtb-request-watchdog-reset.patch) applies in a dry run against the local SDK. Approval, build, and board boot of the candidate DTB are pending. |
 | `build/tmp/work-shared/nanomind-z7030-nv3/kernel-source/drivers/watchdog/cadence_wdt.c` | The driver enables `RSTEN` when `reset-on-timeout` is present. With the local DTB it enables `IRQEN`; the interrupt handler logs `Watchdog timed out. Internal reset not enabled`. The Linux interface advertises timeout setting, keepalives and magic close. The hardware reload value is quantized from the clock/prescaler. The driver supplies no time-left or reset-cause callback. |
 | `build/tmp/work-shared/nanomind-z7030-nv3/kernel-build-artifacts/.config` | Cadence watchdog and watchdog core are built in, including kernel handling of a boot-enabled watchdog. Watchdog sysfs attributes and kernel-default `nowayout` are disabled in this config. Use the live outputs to assess what the running board exposes and who owns it. |
 | `meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv2.dtsi` and the BSP `fm33256b` driver | The NV2 description declares a Cypress FM33256B. The built Linux MFD driver provides RTC and FRAM children. Check the live NV3 RTC and its driver via sysfs. The BSP sources reviewed do not establish an external watchdog interface or external reset routing. |
@@ -19,6 +20,10 @@ The P60 PDU-200 has separate ground, bus and CSP ping watchdogs. The CSP ping wa
 ## Observations from the physical MK3
 
 The read-only J2 session showed kernel `4.14.0-adi` on ARMv7, two Linux device nodes (`/dev/watchdog` and `/dev/watchdog0`), and `watchdog0` bound to `cdns-wdt`. The live node also lacked `reset-on-timeout`. The kernel reported a 10-second driver timeout at initialization. No watchdog sysfs attributes or userspace watchdog descriptors appeared in the supplied snapshot. systemd reported `RuntimeWatchdogUSec=0` and `RebootWatchdogUSec=1min`. No cFS startup unit appeared in the filtered unit list, and the generated `data.mount` was active. The RTC node was absent and the kernel reported `hctosys: unable to open rtc device (rtc0)`. The evidence establishes driver binding and the boot timeout setting. Effective expiry, ownership at arming time, RTC provisioning, and a physical reset route remain open.
+
+The December 1 follow-up matched the complete live watchdog node to `/boot/devicetree/nanomind-z7000-nv3.dtb`, verified the extracted `71919f65` package checksums, and observed the saved 37-byte `SAFE` snapshot under a new Linux boot ID. The boot cause remains unknown. The current boot had neither a running cFS instance nor an installed cFS unit. The local downstream driver confirms that the missing DT property selects an IRQ with internal reset disabled.
+
+The deployed kernel exposes no trusted current boot cause. Its reset-code option is disabled and would export a software value for a future reboot. Zynq `REBOOT_STATUS` reason bits can persist across non-power-on resets. A raw watchdog bit needs a trusted capture/clear policy or independent corroboration before it can attribute this boot. [AMD reset reason](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/Reset-Reason?contentId=jhZEcnAsB6gmWDSq~fjWkw)
 
 ## Read-only board discovery
 
@@ -65,7 +70,7 @@ If the live configuration also lacks `reset-on-timeout`, get GomSpace's supporte
 
 ## Optional cFS progress probe for Linux development
 
-The `link` package includes `mk3_progress.so`. Its normal startup script leaves the app unloaded. The app sends a UNIX datagram only when cFE Executive Services and MGR each process housekeeping traffic and the reply advances the source's CCSDS sequence count. A blocked app, duplicate reply, or expired monotonic wait suppresses that cycle's report. This covers the ES, Software Bus and MGR request paths. It is an experimental diagnostic, and periodic MGR housekeeping can write its existing state file. Before using this design for sustained servicing, account for storage writes, scheduler margins, independent fault paths and operating restrictions.
+The `link` package includes `mk3_progress.so` and leaves the app unloaded by default. The new probe requires advancing ES housekeeping and a matching MGR challenge processed after successful mode-control work. The MGR challenge performs no persistent housekeeping writes. The probe reports the ES, Software Bus and MGR paths. Physical subsystem readbacks and any independently critical payload path require separate proof before mission use.
 
 On a disposable Linux or QEMU development release, verify `SHA256SUMS`, then add this line before the first `!` in the copy's `cpu1/cf/cfe_es_startup.scr`:
 
@@ -89,6 +94,12 @@ PY
 ./core-cpu1
 ```
 
-The fields are `mk3-progress-v1`, monotonic milliseconds, cFE ES HK sequence and MGR HK sequence. On a disposable virtual run only, suspending the cFS process with `SIGSTOP` stops new reports. Continuing it resumes them after both apps respond. To run the host progression-gate regression from the repository root, use `bash scripts/mk3/test_progress.sh`.
+The fields are `mk3-progress-v1`, monotonic milliseconds, cFE ES HK sequence and MGR acknowledgment sequence. On a disposable virtual run only, suspending the cFS process with `SIGSTOP` stops new reports. Continuing it resumes them after both apps respond. The host progress regression is `bash scripts/mk3/test_progress.sh`.
 
-An eventual watchdog owner would need a protected local socket, peer credential and expected cFS PID checks, freshness checks, and a verified failure policy before crediting progress. The probe itself has no watchdog access or reset logic.
+## Supervised watchdog profile
+
+The `watchdog` profile starts the probe and selects canonical `SAFE` on every MGR startup, independent of reset cause or a saved non-Safe mode. The package includes `bin/mk3-flight-supervisor` and `boot/spicesat-cfs-watchdog.service`. The separate `link` profile supports the existing bench workflow. The watchdog candidate's mode telemetry reports software policy and dispatch fields. Actual Safe output states still need independent readback.
+
+After bench-owner review of reset scope and J1 recovery, the service uses a root-owned approval file with no group/other permissions at `/etc/spicesat/mk3-watchdog.approved`. Its two lines identify `mk3-cadence-reset-v1` and `timeout_sec=<approved DT value>`. It is provisioned separately. The supervisor's `--check` path does metadata-only validation of the running reset-enabled Cadence instance, the timeout settings and the device pairing. The observed stock DTB fails this check.
+
+The armed supervisor owns the descriptor, bounds startup, authenticates the direct cFS child's Unix datagrams and consumes each timely, advancing report once before feeding. On child failure or lost progress it withholds feeds and retains the descriptor. The maintenance signal requests an explicit driver disarm before stopping cFS. The service uses no automatic process restart. Record the first accepted progress report separately from the service start. The supervisor regression is `bash scripts/mk3/watchdog/test_supervisor.sh`.

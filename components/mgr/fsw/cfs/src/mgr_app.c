@@ -52,6 +52,34 @@ static void MGR_ReportModeDispatchFailure(void)
     }
 }
 
+static void MGR_AcknowledgeWatchdogProgress(const CFE_MSG_Message_t *message)
+{
+    const MGR_WatchdogReq_cmd_t *request = (const MGR_WatchdogReq_cmd_t *)message;
+    MGR_WatchdogAck_tlm_t        reply;
+    CFE_MSG_Size_t              size = 0;
+    CFE_MSG_FcnCode_t           code = 0;
+    bool                        valid = false;
+
+    /* The MGR command loop reaches this point only after completing mode work. */
+    if (MGR_AppData.ModeConfig.SpacecraftMode < MGR_SAFE_MODE ||
+        MGR_AppData.ModeConfig.SpacecraftMode > MGR_IDLE_MODE ||
+        MGR_AppData.ModeConfig.SpacecraftMode != MGR_AppData.HkTelemetryPkt.SpacecraftMode ||
+        MGR_AppData.ModeConfig.Failed != 0 || CFE_MSG_GetSize(message, &size) != CFE_SUCCESS ||
+        size != sizeof(*request) || CFE_MSG_GetFcnCode(message, &code) != CFE_SUCCESS || code != 0 ||
+        CFE_MSG_ValidateChecksum(message, &valid) != CFE_SUCCESS || !valid)
+    {
+        return;
+    }
+
+    /* Health polling must not publish housekeeping or write the retained state. */
+    if (CFE_MSG_Init(CFE_MSG_PTR(reply.TlmHeader), CFE_SB_ValueToMsgId(MGR_WATCHDOG_ACK_MID), sizeof(reply)) ==
+        CFE_SUCCESS)
+    {
+        reply.Challenge = request->Challenge;
+        CFE_SB_TransmitMsg(CFE_MSG_PTR(reply.TlmHeader), true);
+    }
+}
+
 static bool MGR_TransitionMode(uint8 mode)
 {
     uint8 previous_mode = MGR_AppData.HkTelemetryPkt.SpacecraftMode;
@@ -209,6 +237,15 @@ int32 MGR_AppInit(void)
         return status;
     }
 
+    status = CFE_SB_SubscribeLocal(CFE_SB_ValueToMsgId(MGR_WATCHDOG_REQ_MID), MGR_AppData.CmdPipe, 1);
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(MGR_SUB_REQ_HK_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "Error subscribing to watchdog request, MID=0x%04X, RC=0x%08X",
+                          MGR_WATCHDOG_REQ_MID, (unsigned int)status);
+        return status;
+    }
+
     /*
     ** Restore Housekeeping Telemetry from the file system.
     ** If the restore fails for any reason, the data will be cleared.
@@ -258,6 +295,10 @@ void MGR_ProcessCommandPacket(void)
         */
         case MGR_REQ_HK_MID:
             MGR_ProcessTelemetryRequest();
+            break;
+
+        case MGR_WATCHDOG_REQ_MID:
+            MGR_AcknowledgeWatchdogProgress(MGR_AppData.MsgPtr);
             break;
 
         /*
@@ -641,8 +682,10 @@ void MGR_SaveHkFile(void)
 void MGR_RestoreHkFile(void)
 {
     const size_t payload_offset = offsetof(MGR_Hk_tlm_t, CommandErrorCount);
-    MGR_Hk_tlm_t saved;
+    const size_t mode_offset = offsetof(MGR_Hk_tlm_t, SpacecraftMode);
+    uint8 saved[sizeof(MGR_Hk_tlm_t) + 1];
     osal_id_t osal_fd;
+    uint8 saved_mode;
 
     /* cFE initializes the whole packet. Keep the new header and restore only
      * data from a complete saved packet. */
@@ -650,27 +693,30 @@ void MGR_RestoreHkFile(void)
                  MGR_HK_TLM_LNGTH);
     if (OS_OpenCreate(&osal_fd, MGR_CFG_FILE_PATH, OS_FILE_FLAG_NONE, OS_READ_ONLY) == OS_SUCCESS)
     {
-        int32 size_read = OS_TimedRead(osal_fd, &saved, sizeof(saved), 500);
+        int32 size_read = OS_TimedRead(osal_fd, saved, sizeof(saved), 500);
         OS_close(osal_fd);
-        if (size_read == sizeof(saved))
+        if (size_read == (int32)sizeof(MGR_Hk_tlm_t) && saved[mode_offset] >= MGR_SAFE_MODE &&
+            saved[mode_offset] <= MGR_IDLE_MODE)
         {
-            memcpy((uint8 *)&MGR_AppData.HkTelemetryPkt + payload_offset, (const uint8 *)&saved + payload_offset,
-                   sizeof(saved) - payload_offset);
+            memcpy((uint8 *)&MGR_AppData.HkTelemetryPkt + payload_offset, saved + payload_offset,
+                   sizeof(MGR_Hk_tlm_t) - payload_offset);
         }
     }
 
-    if (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SAFE_REBOOT_MODE)
+    saved_mode = MGR_AppData.HkTelemetryPkt.SpacecraftMode;
+    MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_SelectBootMode(saved_mode, MGR_CFG_CANONICAL_SAFE_BOOT);
+
+    if (MGR_CFG_CANONICAL_SAFE_BOOT)
+    {
+        /* This launch policy applies to every cause, including an unknown reset cause. */
+        OS_printf("MGR: Supervised startup selects SAFE\n");
+    }
+    else if (saved_mode == MGR_SAFE_REBOOT_MODE)
     {
         MGR_AppData.HkTelemetryPkt.BootCounter++;
     }
     else
     {
-        /* A saved non-safe mode may predate a failed write on entry to SAFE.
-         * Preserve SAFE itself and latch all other restart states in SAFE_REBOOT. */
-        if (MGR_AppData.HkTelemetryPkt.SpacecraftMode != MGR_SAFE_MODE)
-        {
-            MGR_AppData.HkTelemetryPkt.SpacecraftMode = MGR_SAFE_REBOOT_MODE;
-        }
         MGR_AppData.HkTelemetryPkt.AnomRebootCtr++;
         OS_printf("MGR: Anomalous reboot, mode [%d]\n", MGR_AppData.HkTelemetryPkt.SpacecraftMode);
     }

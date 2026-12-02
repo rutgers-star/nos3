@@ -2,7 +2,7 @@
 #
 # Run an MK3 script (build.sh or package.sh) in the cross-compilation container, with Debian's
 # armhf compiler (MK3_TOOLCHAIN=mk3-armhf). Used by `make fsw-mk3` and `make fsw-mk3-package`;
-# MK3_PROFILE picks the profile (base, star or link; default link).
+# MK3_PROFILE picks the profile (base, star, link or watchdog; default link).
 #
 HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 source "$HERE/../env.sh"

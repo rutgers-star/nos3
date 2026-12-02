@@ -8,7 +8,9 @@
 #include <unistd.h>
 
 #include "cfe.h"
+#include "cfe_es_msg.h"
 #include "cfe_es_msgids.h"
+#include "mgr_msg.h"
 #include "mgr_msgids.h"
 #include "mk3_progress.h"
 
@@ -17,8 +19,14 @@
 #define PROBE_REPLY_MS 500
 #define PROBE_POLL_MS 20
 
-static const CFE_SB_MsgId_Atom_t RequestMid[MK3_PROGRESS_SOURCE_COUNT] = {CFE_ES_SEND_HK_MID, MGR_REQ_HK_MID};
-static const CFE_SB_MsgId_Atom_t ReplyMid[MK3_PROGRESS_SOURCE_COUNT] = {CFE_ES_HK_TLM_MID, MGR_HK_TLM_MID};
+static const CFE_SB_MsgId_Atom_t RequestMid[MK3_PROGRESS_SOURCE_COUNT] = {CFE_ES_SEND_HK_MID, MGR_WATCHDOG_REQ_MID};
+static const CFE_SB_MsgId_Atom_t ReplyMid[MK3_PROGRESS_SOURCE_COUNT] = {CFE_ES_HK_TLM_MID, MGR_WATCHDOG_ACK_MID};
+
+typedef struct
+{
+    CFE_SB_PipeId_t Pipe;
+    uint32          Challenge;
+} MK3_ProgressPipe_t;
 
 static int64_t MK3_ProgressMonotonicMs(void)
 {
@@ -46,16 +54,25 @@ static bool MK3_ProgressDrain(CFE_SB_PipeId_t pipe)
 
 static bool MK3_ProgressRequest(void *context, MK3_ProgressSource source, uint16_t *sequence)
 {
-    CFE_SB_PipeId_t pipe = *(CFE_SB_PipeId_t *)context;
-    CFE_MSG_CommandHeader_t command;
-    CFE_SB_Buffer_t *packet;
-    CFE_SB_MsgId_t reply = CFE_SB_ValueToMsgId(ReplyMid[source]);
-    int64_t started = MK3_ProgressMonotonicMs();
+    MK3_ProgressPipe_t   *probe = context;
+    MGR_WatchdogReq_cmd_t command;
+    CFE_SB_Buffer_t      *packet;
+    CFE_SB_MsgId_t        reply = CFE_SB_ValueToMsgId(ReplyMid[source]);
+    CFE_MSG_Size_t        commandSize = source == MK3_PROGRESS_MGR ? sizeof(command) : sizeof(command.CmdHeader);
+    int64_t               started = MK3_ProgressMonotonicMs();
 
-    if (started < 0 || !MK3_ProgressDrain(pipe) ||
-        CFE_MSG_Init(CFE_MSG_PTR(command), CFE_SB_ValueToMsgId(RequestMid[source]), sizeof(command)) != CFE_SUCCESS ||
-        CFE_MSG_SetFcnCode(CFE_MSG_PTR(command), 0) != CFE_SUCCESS ||
-        CFE_SB_TransmitMsg(CFE_MSG_PTR(command), true) != CFE_SUCCESS)
+    if (started < 0 || !MK3_ProgressDrain(probe->Pipe) ||
+        CFE_MSG_Init(CFE_MSG_PTR(command.CmdHeader), CFE_SB_ValueToMsgId(RequestMid[source]), commandSize) !=
+            CFE_SUCCESS ||
+        CFE_MSG_SetFcnCode(CFE_MSG_PTR(command.CmdHeader), 0) != CFE_SUCCESS)
+    {
+        return false;
+    }
+    if (source == MK3_PROGRESS_MGR)
+    {
+        command.Challenge = ++probe->Challenge;
+    }
+    if (CFE_SB_TransmitMsg(CFE_MSG_PTR(command.CmdHeader), true) != CFE_SUCCESS)
     {
         return false;
     }
@@ -63,7 +80,7 @@ static bool MK3_ProgressRequest(void *context, MK3_ProgressSource source, uint16
     for (int64_t now = MK3_ProgressMonotonicMs(); now >= started && now - started < PROBE_REPLY_MS;
          now = MK3_ProgressMonotonicMs())
     {
-        CFE_Status_t status = CFE_SB_ReceiveBuffer(&packet, pipe, CFE_SB_POLL);
+        CFE_Status_t status = CFE_SB_ReceiveBuffer(&packet, probe->Pipe, CFE_SB_POLL);
         if (status == CFE_SB_NO_MESSAGE)
         {
             OS_TaskDelay(PROBE_POLL_MS);
@@ -77,6 +94,15 @@ static bool MK3_ProgressRequest(void *context, MK3_ProgressSource source, uint16
         CFE_SB_MsgId_t mid;
         if (CFE_MSG_GetMsgId(&packet->Msg, &mid) == CFE_SUCCESS && CFE_SB_MsgId_Equal(mid, reply))
         {
+            CFE_MSG_Size_t size = 0;
+            const MGR_WatchdogAck_tlm_t *ack = (const MGR_WatchdogAck_tlm_t *)packet;
+            CFE_MSG_Size_t expectedSize = source == MK3_PROGRESS_MGR ? sizeof(*ack) : sizeof(CFE_ES_HousekeepingTlm_t);
+
+            if (CFE_MSG_GetSize(&packet->Msg, &size) != CFE_SUCCESS || size != expectedSize ||
+                (source == MK3_PROGRESS_MGR && ack->Challenge != probe->Challenge))
+            {
+                continue;
+            }
             return CFE_MSG_GetSequenceCount(&packet->Msg, sequence) == CFE_SUCCESS;
         }
     }
@@ -88,7 +114,7 @@ void MK3_ProgressMain(void)
 {
     const char *path = getenv("MK3_PROGRESS_SOCKET");
     struct sockaddr_un destination = {.sun_family = AF_UNIX};
-    CFE_SB_PipeId_t pipe;
+    MK3_ProgressPipe_t probe = {.Challenge = (uint32)MK3_ProgressMonotonicMs()};
     uint32 runStatus = CFE_ES_RunStatus_APP_RUN;
     MK3_ProgressState state = {0};
 
@@ -101,9 +127,9 @@ void MK3_ProgressMain(void)
 
     strcpy(destination.sun_path, path);
     int socketFd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (socketFd < 0 || CFE_SB_CreatePipe(&pipe, PROBE_PIPE_DEPTH, "MK3_PROGRESS_PIPE") != CFE_SUCCESS ||
-        CFE_SB_Subscribe(CFE_SB_ValueToMsgId(ReplyMid[MK3_PROGRESS_ES]), pipe) != CFE_SUCCESS ||
-        CFE_SB_Subscribe(CFE_SB_ValueToMsgId(ReplyMid[MK3_PROGRESS_MGR]), pipe) != CFE_SUCCESS)
+    if (socketFd < 0 || CFE_SB_CreatePipe(&probe.Pipe, PROBE_PIPE_DEPTH, "MK3_PROGRESS_PIPE") != CFE_SUCCESS ||
+        CFE_SB_SubscribeLocal(CFE_SB_ValueToMsgId(ReplyMid[MK3_PROGRESS_ES]), probe.Pipe, 2) != CFE_SUCCESS ||
+        CFE_SB_SubscribeLocal(CFE_SB_ValueToMsgId(ReplyMid[MK3_PROGRESS_MGR]), probe.Pipe, 2) != CFE_SUCCESS)
     {
         if (socketFd >= 0)
         {
@@ -116,7 +142,7 @@ void MK3_ProgressMain(void)
 
     while (CFE_ES_RunLoop(&runStatus))
     {
-        if (MK3_ProgressCycle(&state, MK3_ProgressRequest, &pipe))
+        if (MK3_ProgressCycle(&state, MK3_ProgressRequest, &probe))
         {
             int64_t now = MK3_ProgressMonotonicMs();
             if (now >= 0)

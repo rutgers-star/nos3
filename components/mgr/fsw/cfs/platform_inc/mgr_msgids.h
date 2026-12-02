@@ -25,4 +25,8 @@
 #define MGR_HK_TLM_MID 0x08F8
 #define MGR_MODE_CFG_TLM_MID 0x08F9
 
+/* Processor-local watchdog handshake. Neither MID is configured for ground use. */
+#define MGR_WATCHDOG_REQ_MID 0x18FE
+#define MGR_WATCHDOG_ACK_MID 0x08FE
+
 #endif /* _MGR_MSGIDS_H_ */

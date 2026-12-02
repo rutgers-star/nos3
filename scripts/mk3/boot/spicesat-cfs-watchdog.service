@@ -1,0 +1,24 @@
+[Unit]
+Description=SPICEsat busOBC supervised watchdog bench
+RequiresMountsFor=/data/spicesat/current
+ConditionPathIsMountPoint=/data
+AssertPathExists=/etc/spicesat/mk3-watchdog.approved
+ConditionFileIsExecutable=/data/spicesat/current/cpu1/core-cpu1
+
+[Service]
+Type=simple
+WorkingDirectory=/data/spicesat/current/cpu1
+RuntimeDirectory=spicesat-watchdog
+RuntimeDirectoryMode=0700
+ExecStartPre=/bin/sh -c 'command -v pidof >/dev/null && ! pidof core-cpu1'
+ExecStartPre=/data/spicesat/current/bin/mk3-flight-supervisor --check /etc/spicesat/mk3-watchdog.approved
+ExecStart=/data/spicesat/current/bin/mk3-flight-supervisor --arm /etc/spicesat/mk3-watchdog.approved
+KillMode=mixed
+# SIGUSR1 requests a checked maintenance disarm before cFS stops.
+KillSignal=SIGUSR1
+TimeoutStopSec=infinity
+SendSIGKILL=no
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
