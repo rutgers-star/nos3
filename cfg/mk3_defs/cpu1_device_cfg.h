@@ -18,6 +18,8 @@
 ** descriptor, set when the port opens.
 */
 #define PAYLOAD_IF_CFG
+/* Keep J14 closed in the MK3 bench profiles until the flight bindings are approved. */
+#define PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED 0
 #define PAYLOAD_IF_CFG_STRING      "/dev/ttyS3"
 #define PAYLOAD_IF_CFG_HANDLE      0
 #define PAYLOAD_IF_CFG_BAUDRATE_HZ 115200

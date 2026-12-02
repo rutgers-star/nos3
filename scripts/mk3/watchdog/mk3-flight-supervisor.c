@@ -29,6 +29,7 @@
 #define RUN_DIR "/run/spicesat-watchdog"
 #define REPORT_PREFIX "mk3-progress-v1 "
 #define REPORT_MAX_AGE_MS 1000
+#define STARTUP_PROGRESS_TIMEOUT_MS 20000
 #define EXPIRY_MARGIN_MS 1000
 #define SEQUENCE_MASK 0x3FFFu
 #define SEQUENCE_HALF 0x2000u
@@ -38,6 +39,14 @@ struct ProgressReport
     int64_t timestamp;
     unsigned es;
     unsigned mgr;
+};
+
+enum StartupResult
+{
+    STARTUP_WAITING,
+    STARTUP_READY,
+    STARTUP_CANCELLED,
+    STARTUP_FAILED
 };
 
 static int64_t MonotonicMs(void)
@@ -101,8 +110,8 @@ static bool FreshReport(const struct ProgressReport *report, const struct Progre
 {
     return now >= 0 && now < deadline && report->timestamp >= started && report->timestamp <= now &&
            now - report->timestamp <= REPORT_MAX_AGE_MS &&
-           (last->timestamp < 0 || (report->timestamp > last->timestamp && SequenceAdvanced(last->es, report->es) &&
-                                    SequenceAdvanced(last->mgr, report->mgr)));
+           (last == NULL || (report->timestamp > last->timestamp && SequenceAdvanced(last->es, report->es) &&
+                             SequenceAdvanced(last->mgr, report->mgr)));
 }
 
 static bool ReceiveReport(int fd, pid_t child, struct ProgressReport *report)
@@ -325,6 +334,61 @@ static bool ChildRunning(pid_t *child)
     return false;
 }
 
+static enum StartupResult ReadStartupSignal(int signals)
+{
+    struct signalfd_siginfo signal_info;
+    ssize_t size = read(signals, &signal_info, sizeof(signal_info));
+
+    if ((size < 0 && errno == EAGAIN) ||
+        (size == (ssize_t)sizeof(signal_info) && signal_info.ssi_signo == SIGCHLD))
+    {
+        return STARTUP_WAITING;
+    }
+    if (size == (ssize_t)sizeof(signal_info) && signal_info.ssi_signo == SIGUSR1)
+    {
+        return STARTUP_CANCELLED;
+    }
+    return STARTUP_FAILED;
+}
+
+static enum StartupResult WaitForStartupProgress(int listener, int signals, pid_t *child, int64_t started,
+                                                 int64_t deadline, struct ProgressReport *first)
+{
+    struct pollfd inputs[2] = {{signals, POLLIN, 0}, {listener, POLLIN, 0}};
+
+    for (;;)
+    {
+        int64_t now = MonotonicMs();
+        if (now < 0 || now >= deadline || !ChildRunning(child))
+        {
+            return STARTUP_FAILED;
+        }
+
+        int ready = poll(inputs, 2, (int)(deadline - now));
+        if (ready < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (ready <= 0 || ((inputs[0].revents | inputs[1].revents) & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+        {
+            return STARTUP_FAILED;
+        }
+        if ((inputs[0].revents & POLLIN) != 0)
+        {
+            enum StartupResult state = ReadStartupSignal(signals);
+            if (state != STARTUP_WAITING)
+            {
+                return state;
+            }
+        }
+        if ((inputs[1].revents & POLLIN) != 0 && ReceiveReport(listener, *child, first) &&
+            FreshReport(first, NULL, started, deadline, MonotonicMs()) && ChildRunning(child))
+        {
+            return STARTUP_READY;
+        }
+    }
+}
+
 static void StopChild(pid_t child)
 {
     if (ChildRunning(&child))
@@ -359,12 +423,12 @@ static bool Disarm(int watchdog)
     return true;
 }
 
-static void Supervise(int watchdog, int listener, int signals, pid_t child, int64_t started, int timeout,
-                      bool valid_start)
+static void Supervise(int watchdog, int listener, int signals, pid_t child, int64_t armed_at, int timeout,
+                      const struct ProgressReport *first, bool valid_start)
 {
     struct pollfd inputs[2] = {{signals, POLLIN, 0}, {listener, POLLIN, 0}};
-    struct ProgressReport last = {.timestamp = -1};
-    int64_t deadline = started + (int64_t)timeout * 1000 - EXPIRY_MARGIN_MS;
+    struct ProgressReport last = *first;
+    int64_t deadline = armed_at + (int64_t)timeout * 1000 - EXPIRY_MARGIN_MS;
     bool feeding = valid_start;
 
     for (;;)
@@ -422,7 +486,7 @@ static void Supervise(int watchdog, int listener, int signals, pid_t child, int6
         if (feeding && (inputs[1].revents & POLLIN) != 0 && ReceiveReport(listener, child, &report))
         {
             now = MonotonicMs();
-            if (FreshReport(&report, &last, started, deadline, now) && ChildRunning(&child))
+            if (FreshReport(&report, &last, armed_at, deadline, now) && ChildRunning(&child))
             {
                 if (ioctl(watchdog, WDIOC_KEEPALIVE, NULL) != 0)
                 {
@@ -446,13 +510,11 @@ int main(int argc, char **argv)
     char socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)] = {0};
     struct watchdog_info info;
     struct stat status;
-    int launch[2];
     dev_t expected_device;
     int timeout;
     int accepted_timeout;
     sigset_t watch_signals;
     sigset_t inherited;
-    char go;
 
     if (argc != 3 || (strcmp(argv[1], "--check") != 0 && strcmp(argv[1], "--arm") != 0) ||
         argv[2][0] != '/' || getuid() != 0 || geteuid() != 0)
@@ -496,36 +558,74 @@ int main(int argc, char **argv)
     int signals = signalfd(-1, &watch_signals, SFD_NONBLOCK | SFD_CLOEXEC);
     int listener = OpenReceiver(runtime_directory, socket_path, sizeof(socket_path));
     int result = 2;
-    if (signals < 0 || listener < 0 || setenv("MK3_PROGRESS_SOCKET", socket_path, 1) != 0 ||
-        socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, launch) != 0)
+    if (signals < 0 || listener < 0 || setenv("MK3_PROGRESS_SOCKET", socket_path, 1) != 0)
     {
         perror("MK3 watchdog: could not prepare supervisor");
         goto cleanup;
     }
 
-    /* Fork before opening the watchdog, so the flight child can never inherit its armed descriptor. */
+    int64_t started = MonotonicMs();
+    if (started < 0)
+    {
+        fprintf(stderr, "MK3 watchdog: monotonic clock unavailable before startup\n");
+        goto cleanup;
+    }
+
+    /* Give startup its own bounded window. Runtime timeout starts only after proven progress. */
     pid_t child = fork();
     if (child == 0)
     {
         close(signals);
         close(listener);
-        close(launch[0]);
-        if (read(launch[1], &go, sizeof(go)) == sizeof(go) && go == '1')
+        if (sigprocmask(SIG_SETMASK, &inherited, NULL) == 0)
         {
-            close(launch[1]);
-            sigprocmask(SIG_SETMASK, &inherited, NULL);
             execl("./core-cpu1", "core-cpu1", "-R", "PO", (char *)NULL);
-            perror("MK3 watchdog: could not exec core-cpu1");
         }
+        perror("MK3 watchdog: could not start core-cpu1");
         _exit(127);
     }
-    close(launch[1]);
-    int64_t started = MonotonicMs();
-    if (child < 0 || started < 0)
+    if (child < 0)
     {
-        close(launch[0]);
+        perror("MK3 watchdog: could not fork cFS");
+        goto cleanup;
+    }
+
+    fprintf(stderr, "MK3 watchdog: cFS startup cfs_pid=%ld, waiting up to %d ms for progress before arming\n",
+            (long)child, STARTUP_PROGRESS_TIMEOUT_MS);
+    struct ProgressReport first;
+    int64_t startup_deadline = started + STARTUP_PROGRESS_TIMEOUT_MS;
+    enum StartupResult startup = WaitForStartupProgress(listener, signals, &child, started, startup_deadline, &first);
+    if (startup == STARTUP_READY)
+    {
+        if (ApprovedTimeout(argv[2]) != timeout || !Preflight(timeout, &expected_device))
+        {
+            startup = STARTUP_FAILED;
+        }
+        else
+        {
+            enum StartupResult signal = ReadStartupSignal(signals);
+            if (signal != STARTUP_WAITING)
+            {
+                startup = signal;
+            }
+        }
+    }
+
+    /* Capture a conservative lower bound for expiry before the driver starts the hardware timer. */
+    int64_t armed_at = MonotonicMs();
+    if (startup != STARTUP_READY || !FreshReport(&first, NULL, started, startup_deadline, armed_at) ||
+        !ChildRunning(&child))
+    {
+        if (startup == STARTUP_CANCELLED)
+        {
+            fprintf(stderr, "MK3 watchdog: maintenance cancelled startup before arming\n");
+            result = 0;
+        }
+        else
+        {
+            fprintf(stderr, "MK3 watchdog: startup failed before arming\n");
+        }
         StopChild(child);
-        fprintf(stderr, "MK3 watchdog: child or monotonic clock unavailable\n");
         goto cleanup;
     }
 
@@ -533,30 +633,25 @@ int main(int argc, char **argv)
     int watchdog = ArmWatchdog(expected_device);
     if (watchdog < 0)
     {
-        close(launch[0]);
-        StopChild(child);
         perror("MK3 watchdog: could not acquire watchdog0");
+        StopChild(child);
         goto cleanup;
     }
     bool verified = ioctl(watchdog, WDIOC_GETSUPPORT, &info) == 0 &&
                     (info.options & (WDIOF_KEEPALIVEPING | WDIOF_MAGICCLOSE)) == (WDIOF_KEEPALIVEPING | WDIOF_MAGICCLOSE) &&
                     ioctl(watchdog, WDIOC_GETTIMEOUT, &accepted_timeout) == 0 && accepted_timeout == timeout;
-    if (verified)
-    {
-        verified = send(launch[0], "1", 1, MSG_NOSIGNAL) == 1;
-    }
-    close(launch[0]);
 
     if (verified)
     {
-        fprintf(stderr, "MK3 watchdog: armed monotonic_ms=%" PRId64 " accepted_timeout_s=%d cfs_pid=%ld\n", started,
-                accepted_timeout, (long)child);
+        fprintf(stderr, "MK3 watchdog: armed monotonic_ms=%" PRId64 " accepted_timeout_s=%d cfs_pid=%ld"
+                        " startup_progress_ms=%" PRId64 " es=%u mgr=%u\n",
+                armed_at, accepted_timeout, (long)child, first.timestamp, first.es, first.mgr);
     }
     else
     {
         fprintf(stderr, "MK3 watchdog: validation failed after arming; preserving expiry\n");
     }
-    Supervise(watchdog, listener, signals, child, started, timeout, verified);
+    Supervise(watchdog, listener, signals, child, armed_at, timeout, &first, verified);
 
     /* Supervise only returns after the driver accepted explicit disarm. */
     close(watchdog);

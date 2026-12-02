@@ -78,7 +78,7 @@ typedef struct
     uart_info_t Payload_ifUart; /* Hardware protocol definition */
     CFE_ES_TaskId_t          RxTaskID;      /* Child task ID for asynchronous UART receive */
     atomic_bool              RxTaskRunning; /* Set true to run RxTask loop, false to stop it */
-    atomic_bool              ExperimentAllowed; /* True only after valid Experiment mode telemetry */
+    atomic_bool              ExperimentAllowed; /* True only on an enabled build with valid Experiment mode telemetry */
     osal_id_t                RxTaskExitSem; /* Given by RxTask when it leaves its loop */
     uint16                   HkTickCount;   /* SCH ticks since the last periodic HK report */
     plframe_decode_ctx_t     DecodeCtx;     /* Persistent payload-link decoder state */

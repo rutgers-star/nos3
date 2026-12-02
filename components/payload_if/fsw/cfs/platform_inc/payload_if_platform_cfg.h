@@ -11,6 +11,11 @@
 #ifndef _PAYLOAD_IF_PLATFORM_CFG_H_
 #define _PAYLOAD_IF_PLATFORM_CFG_H_
 
+/* Platforms with unverified physical experiment bindings keep the link inhibited. */
+#ifndef PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED
+#define PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED 1
+#endif
+
 /*
 ** Default PAYLOAD_IF Configuration
 */

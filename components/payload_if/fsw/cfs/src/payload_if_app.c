@@ -17,6 +17,11 @@
 */
 PAYLOAD_IF_AppData_t PAYLOAD_IF_AppData;
 
+static bool PAYLOAD_IF_ExperimentLinkPermitted(void)
+{
+    return PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED && PAYLOAD_IF_AppData.ExperimentAllowed;
+}
+
 /*
 ** Application entry point and main process loop
 */
@@ -484,7 +489,7 @@ void PAYLOAD_IF_ReportHousekeeping(void)
 */
 void PAYLOAD_IF_ReportDeviceTelemetry(void)
 {
-    if (!PAYLOAD_IF_AppData.ExperimentAllowed)
+    if (!PAYLOAD_IF_ExperimentLinkPermitted())
     {
         return;
     }
@@ -558,7 +563,7 @@ void PAYLOAD_IF_ProcessMgrHk(void)
     {
         PAYLOAD_IF_AppData.DevicePkt.PassNumber   = pMsg->SciPassCount;
         PAYLOAD_IF_AppData.DevicePkt.RegionStatus = pMsg->ScienceStatus;
-        allowed = pMsg->SpacecraftMode == MGR_SCIENCE_MODE;
+        allowed = PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED && pMsg->SpacecraftMode == MGR_SCIENCE_MODE;
     }
 
     was_allowed = atomic_exchange(&PAYLOAD_IF_AppData.ExperimentAllowed, allowed);
@@ -574,14 +579,16 @@ void PAYLOAD_IF_ProcessMgrHk(void)
 
 static bool PAYLOAD_IF_AllowCommand(void)
 {
-    if (PAYLOAD_IF_AppData.ExperimentAllowed)
+    if (PAYLOAD_IF_ExperimentLinkPermitted())
     {
         return true;
     }
 
     PAYLOAD_IF_AppData.HkTelemetryPkt.CommandErrorCount++;
     CFE_EVS_SendEvent(PAYLOAD_IF_MODE_INHIBIT_EID, CFE_EVS_EventType_ERROR,
-                      "PAYLOAD_IF: Payload command inhibited outside Experiment mode");
+                      PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED ?
+                          "PAYLOAD_IF: Payload command inhibited outside Experiment mode" :
+                          "PAYLOAD_IF: Payload command inhibited by build configuration");
     return false;
 }
 
@@ -891,7 +898,7 @@ int32 PAYLOAD_IF_HandleDecodedFrame(void)
     plframe_decode_ctx_t *ctx = &PAYLOAD_IF_AppData.DecodeCtx;
     uint16_t apid;
 
-    if (!PAYLOAD_IF_AppData.ExperimentAllowed)
+    if (!PAYLOAD_IF_ExperimentLinkPermitted())
     {
         return OS_ERROR;
     }

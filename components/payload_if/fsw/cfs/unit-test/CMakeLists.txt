@@ -61,6 +61,15 @@ add_cfe_coverage_test(payload_if CCSDS
 target_link_libraries(coverage-payload_if-ALL-testrunner payload_link)
 target_link_libraries(coverage-payload_if-ALL-testrunner STAR::payload_apids)
 
+add_cfe_coverage_test(payload_if INHIBIT
+    "coveragetest/coveragetest_payload_if_inhibit.c"
+    "../src/payload_if_app.c"
+)
+target_compile_definitions(coverage-payload_if-INHIBIT-object PRIVATE PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED=0)
+target_compile_definitions(coverage-payload_if-INHIBIT-testrunner PRIVATE PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED=0)
+target_link_libraries(coverage-payload_if-INHIBIT-testrunner payload_link STAR::payload_apids)
+add_cfe_coverage_dependency(payload_if INHIBIT payload_if-internal)
+
 # Add a coverage test executable called "payload_if-LINK" that verifies
 # plframe_decode_feed handles a frame split across reads and two frames
 # delivered back to back, matching how PAYLOAD_IF_RxTask feeds it bytes.
