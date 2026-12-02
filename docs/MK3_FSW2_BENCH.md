@@ -1,6 +1,8 @@
 # FSW-2 busOBC bench check
 
-**Verification status: open.** Rev E FSW-2 requires an operator command to exit Safe. The MDD §3.7 specifies the recovery destination as **Idle**. This check uses the busOBC and EGSE hardline. The PayOBC is optional. [Rev E requirement](https://docs.google.com/spreadsheets/d/1paqaMUJ77agVSauEICsr32fSxNOsj9gEF4DwlThXcM0/edit#gid=1294587388&range=A125:H125) · [Verification plan](https://docs.google.com/spreadsheets/d/1rCFQ4XCJsU5cspdpFYkFFPPmXmgvwLAuUGnhMFK4wvk/edit#gid=966785229&range=A10:L10) · [Current MDD](https://drive.google.com/file/d/12v19bOyLw0DtmBu6zTUR3sWlGHmZSIkj/view)
+**CET evidence review is open.** The live Rev E RVM marks FSW-2 Compliant. Rev E requires an operator command to exit Safe, and MDD §3.7 specifies **Idle** as the destination. This check uses the busOBC and EGSE hardline. The PayOBC is optional. [Rev E requirement](https://docs.google.com/spreadsheets/d/1paqaMUJ77agVSauEICsr32fSxNOsj9gEF4DwlThXcM0/edit#gid=1294587388&range=A121:H121) · [Verification plan](https://docs.google.com/spreadsheets/d/1rCFQ4XCJsU5cspdpFYkFFPPmXmgvwLAuUGnhMFK4wvk/edit#gid=966785229&range=A10:L10) · [Current MDD](https://drive.google.com/file/d/12v19bOyLw0DtmBu6zTUR3sWlGHmZSIkj/view)
+
+The December physical handoff reports all 27 hardline checks passed across the two Safe states. Attach the Windows as-run ZIP for review. The source record associates that run with `1178d3eb`, using packages built from `71919f65` plus the recorded local changes.
 
 1. Build and package MK3 `link` with the GomSpace Yocto tree from the revision under test. Record `git rev-parse HEAD`, the `repository_commit` in `MANIFEST.txt`, the archive filename, and the SHA-256 in its `.sha256` file. Verify the archive with `sha256sum -c <archive>.sha256`. Deploy to a new writable directory and verify `sha256sum -c SHA256SUMS` before starting cFS. Use the [MK3 bench setup](../scripts/mk3/bench/README.md) and confirm the running package matches the recorded one.
 2. Start the OpenC3 bench tunnel and record timestamped commands, `BUSOBC MGR_HK` (`SPACECRAFT_MODE` and command counters), and `BUSOBC EVENT` (event ID and text). Request `BUSOBC MGR_REQ_HK` before and after each test action. Record the startup mode. Also capture the cFS console log.
@@ -10,7 +12,7 @@
 | --- | --- |
 | `MGR_SET_MODE` with `IDLE`, `SCIENCE`, `SCIENCE_REBOOT`, and the other Safe state | The mode stays at the exact starting value. Each blocked change emits MGR event 14. |
 | The MGR commands used by onboard RTSs (`SET_MODE SCIENCE` from RTS 025, `UPDATE_SCI_STATUS`, and `SCI_PASS_INC`) | The mode stays latched. Inject the same command packets from EGSE because the MK3 `link` profile does not start LC or SC. |
-| An invalid mode, unknown command code, and `EXIT_SAFE` with an extra payload byte | The mode stays latched. Capture MGR events 14, 10, and 2 respectively and the error counter. |
+| An invalid mode, unknown command code, and `EXIT_SAFE` with an extra payload byte | The mode stays latched. Capture MGR events 14, 10, and 2 respectively and the error counter. For mode 255, event 14 reports `Invalid mode commanded [255]`. Valid modes rejected by the latch use the `SET_MODE blocked by safe latch` text. |
 | Restart cFS from the same extracted package while latched | An intact saved record restores the starting Safe state. Record housekeeping after restart. |
 | Operator sends `BUSOBC MGR_EXIT_SAFE` once with no payload | `MGR_HK` changes to `IDLE` and MGR emits event 26. A repeat outside Safe emits event 27 and leaves `IDLE`. |
 

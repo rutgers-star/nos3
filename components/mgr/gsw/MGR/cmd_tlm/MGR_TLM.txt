@@ -39,3 +39,25 @@ TELEMETRY MGR MGR_HK_TLM LITTLE_ENDIAN "MGR_Hk_tlm_t"
   APPEND_ITEM    HI_CONFIG             8 UINT         "HI Config En/Dis"
     STATE DISABLED 0
     STATE ENABLED 1 GREEN
+
+TELEMETRY MGR MODE_CFG LITTLE_ENDIAN "MGR Table 18 mode requests and software-bus dispatch status"
+  APPEND_ID_ITEM CCSDS_STREAMID       16 UINT 0x08F9  "CCSDS Packet Identification" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SEQUENCE       16 UINT         "CCSDS Packet Sequence Control" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_LENGTH         16 UINT         "CCSDS Packet Data Length" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SECONDS        32 UINT         "CCSDS Telemetry Secondary Header (seconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SUBSECS        16 UINT         "CCSDS Telemetry Secondary Header (subseconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SPARE          32 UINT         ""
+  APPEND_ITEM    DESIRED_ON           32 UINT         "Table 18 desired enabled bits"
+  APPEND_ITEM    MAPPED               32 UINT         "Bits with software-bus control mappings"
+  APPEND_ITEM    SENT                 32 UINT         "Bits with successful software-bus dispatch"
+  APPEND_ITEM    FAILED               32 UINT         "Bits with failed software-bus dispatch"
+  APPEND_ITEM    ATTITUDE              8 UINT         "Requested Table 18 attitude"
+    STATE FINE_SUN 1
+    STATE SLEW 2
+    STATE COARSE_SUN 3
+  APPEND_ITEM    SPACECRAFT_MODE       8 UINT         "Spacecraft mode for these requests"
+    STATE SAFE 1
+    STATE SAFE_REBOOT 2
+    STATE SCIENCE 3
+    STATE SCIENCE_REBOOT 4
+    STATE IDLE 5

@@ -38,6 +38,15 @@ PAYOBC_WRAPPER_MID = 0x0862  # PAYLOAD_IF wrapper: telemetry header (BusOBC time
 PAYOBC_HEARTBEAT = 0x0011
 PAYOBC_CMD_RESPONSE = 0x0012
 WRAPPER_HEADER_LEN = 16
+MGR_CMD_MID = 0x18F8
+MGR_REQ_HK_MID = 0x18F9
+MGR_HK_MID = 0x08F8
+MGR_SET_MODE_CC = 2
+MGR_EXIT_SAFE_CC = 10
+SAFE = 1
+SAFE_REBOOT = 2
+EXPERIMENT = 3
+IDLE = 5
 
 failures = []
 
@@ -167,15 +176,36 @@ class Link:
                             inner_sequences=inner_sequences)
         return heartbeat(pkts[0]) if pkts else None
 
+    def mode_is(self, *modes):
+        self.drain()
+        self.uplink(cfs_command(MGR_REQ_HK_MID, 0))
+        return any(len(pkt) == 37 and pkt[18] in modes for pkt in self.collect(MGR_HK_MID, 2))
+
 
 def main():
     link = Link()
     my_ip = socket.gethostbyname(socket.gethostname())
 
-    log("== Setup: TO_LAB output to this container, enable PAYLOAD_IF, reset sim")
+    log("== Setup: TO_LAB output and the Safe/Idle PayOBC inhibit")
     link.uplink(cfs_command(TO_LAB_CMD_MID, TO_LAB_OUTPUT_ENABLE_CC, my_ip.encode().ljust(16, b"\0")))
     time.sleep(0.5)
+    if not check(link.mode_is(SAFE, SAFE_REBOOT), "MGR starts in a Safe state"):
+        return
     link.uplink(cfs_command(PAYLOAD_IF_CMD_MID, PAYLOAD_IF_ENABLE_CC))
+    hk = link.hk()
+    if not check(hk is not None and hk["enabled"] == 0, "PAYLOAD_IF rejects enable in Safe and still sends SOH"):
+        return
+    # This is an explicit test operator command over EGSE, outside the onboard sequences.
+    link.uplink(cfs_command(MGR_CMD_MID, MGR_EXIT_SAFE_CC))
+    if not check(link.mode_is(IDLE), "operator release reaches Idle"):
+        return
+    link.uplink(cfs_command(PAYLOAD_IF_CMD_MID, PAYLOAD_IF_ENABLE_CC))
+    hk = link.hk()
+    if not check(hk is not None and hk["enabled"] == 0, "Idle keeps the PayOBC interface closed"):
+        return
+    link.uplink(cfs_command(MGR_CMD_MID, MGR_SET_MODE_CC, bytes([EXPERIMENT])))
+    if not check(link.mode_is(EXPERIMENT), "explicitly enter the modeled NOS3 Experiment"):
+        return
     link.sim("RESET=0")
     time.sleep(1)
     hk = link.hk()
@@ -290,6 +320,13 @@ def main():
     after = link.hk()
     check(after["cmd_err"] == before["cmd_err"] + 1,
           f"PAYLOAD_IF CommandErrorCount +1 for the refused forward ({before['cmd_err']} -> {after['cmd_err']})")
+
+    log("== 12. Enter Safe and inhibit the PayOBC while retaining ground SOH")
+    link.uplink(cfs_command(MGR_CMD_MID, MGR_SET_MODE_CC, bytes([SAFE])))
+    check(link.mode_is(SAFE), "MGR enters Safe")
+    hk = link.hk()
+    check(hk is not None and hk["enabled"] == 0, "transition to Safe closes the UART and retains link housekeeping")
+    check(not link.exchange(16, 15, seconds=2), "Safe blocks outbound PayOBC commands")
 
 
 if __name__ == "__main__":

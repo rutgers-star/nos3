@@ -1,0 +1,16 @@
+[Unit]
+Description=SPICEsat busOBC flight software
+RequiresMountsFor=/data/spicesat/current
+ConditionPathIsMountPoint=/data
+ConditionFileIsExecutable=/data/spicesat/current/cpu1/core-cpu1
+
+[Service]
+Type=simple
+WorkingDirectory=/data/spicesat/current/cpu1
+ExecStart=/data/spicesat/current/cpu1/core-cpu1 -R PO
+# Keep process restarts separate from board watchdog resets.
+Restart=no
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

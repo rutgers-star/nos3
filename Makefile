@@ -169,7 +169,7 @@ debug: ## Launch the debug container terminal
 fsw:  ## Build Flight Software binaries
 	./cfg/build/fsw_build.sh
 
-fsw-mk3: ## Cross-compile cFS for the busOBC (NanoCom SDR MK3); MK3_PROFILE=base|star|link (default link)
+fsw-mk3: ## Cross-compile cFS for the busOBC (NanoCom SDR MK3); MK3_PROFILE=base|star|link|watchdog (default link)
 	./scripts/mk3/container.sh build.sh
 
 fsw-mk3-package: ## Package the busOBC (NanoCom SDR MK3) build to copy onto the board
@@ -234,7 +234,7 @@ help-all: ## Displays advanced help information
 	@printf "\t%-20s %s\n" "checkout"       "Run a checkout application (may require reconfiguration)"
 	@printf "\t%-20s %s\n" "debug"          "Launch the debug container terminal"
 	@printf "\t%-20s %s\n" "fsw"            "Build Flight Software Binaries"
-	@printf "\t%-20s %s\n" "fsw-mk3"        "Cross-compile cFS for the busOBC (SDR MK3); MK3_PROFILE=base|star|link"
+	@printf "\t%-20s %s\n" "fsw-mk3"        "Cross-compile cFS for the busOBC (SDR MK3); MK3_PROFILE=base|star|link|watchdog"
 	@printf "\t%-20s %s\n" "fsw-mk3-package" "Package the busOBC (SDR MK3) build to copy onto the board"
 	@printf "\t%-20s %s\n" "gcov"           "Build Code Coverage Results"
 	@printf "\t%-20s %s\n" "gsw"            "Build Ground Software Binaries"

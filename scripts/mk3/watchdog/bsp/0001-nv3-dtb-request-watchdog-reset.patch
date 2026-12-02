@@ -1,0 +1,21 @@
+Subject: [PATCH] nanomind-z7000-nv3: request reset on watchdog expiry
+
+Review candidate for a separate MK3 bench BSP build. The NV3 DTB is built
+by the GomSpace device-tree recipe with the Linux Zynq include. Set the
+property in the NV3 payload DTS so the Cadence driver selects RSTEN when
+the device is armed, while keeping the common Zynq device tree intact.
+
+The vendor NV3 DTS is shared by the Z7030 and Z7045 recipes. Review this
+patch in an isolated Z7030 build and retain the previous DTB. Confirm the
+vendor-supported boot and recovery path and the physical reset scope
+before deploying. The stock BSP's ten-second setting is preserved.
+
+diff --git a/meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv3.dts b/meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv3.dts
+--- a/meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv3.dts
++++ b/meta-gomspace/meta-nanomind-bsp/recipes-bsp/device-tree/files/nanomind-z7000-nv3.dts
+@@ -9 +9,5 @@
+ #include "nanomind-z7000-nv3.dtsi"
++
++&watchdog0 {
++	reset-on-timeout;
++};

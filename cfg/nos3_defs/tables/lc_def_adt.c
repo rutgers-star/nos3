@@ -541,8 +541,8 @@ LC_ADTEntry_t LC_DefaultADT[LC_MAX_ACTIONPOINTS] = {
          {/* (WP_25) */
           25, LC_RPN_EQUAL}},
 
-    /* #26 Enable Science Mode */
-    {.DefaultState      = LC_APSTATE_PASSIVE,
+    /* #26 Armed the legacy demo RTS chain that writes MGR-controlled outputs directly. */
+    {.DefaultState      = LC_ACTION_NOT_USED,
      .MaxPassiveEvents  = 0,
      .MaxPassFailEvents = 0,
      .MaxFailPassEvents = 0,

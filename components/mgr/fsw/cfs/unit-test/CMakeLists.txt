@@ -40,6 +40,7 @@ include_directories(${hwlib_MISSION_DIR}/fsw/public_inc)
 add_cfe_coverage_test(mgr ALL 
     "coveragetest/coveragetest_mgr_app.c"
     "../src/mgr_app.c"
+    "../src/mgr_mode.c"
 )
 
 add_cfe_coverage_dependency(mgr ALL mgr-internal)

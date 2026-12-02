@@ -12,7 +12,7 @@ mk3_sbtool="$mk3_build/exe/bin/sbtool"
 case "$mk3_profile" in
     base) mk3_expected_modules=(ci_lab to_lab) ;;
     star) mk3_expected_modules=(ci_lab to_lab hwlib generic_eps tmp100 thermal_control payload_if raspberry_pi mgr) ;;
-    link) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if) ;;
+    link|watchdog) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if mk3_progress) ;;
 esac
 # Debian's cross toolchain keeps the target C library outside a sysroot, and its other target
 # libraries (libsocketcan) under the multiarch directory
@@ -31,6 +31,12 @@ mk3_sysroot=${MK3_SYSROOT:-}
 [[ -d "$mk3_cpu/cf" && -x "$mk3_cpu/core-cpu1" && -x "$mk3_sbtool" && -f "$mk3_build/source-built.txt" ]] || {
     echo "MK3 install tree missing; run scripts/mk3/build.sh first" >&2; exit 2;
 }
+mk3_tools=("$mk3_sbtool")
+if [[ "$mk3_profile" == watchdog ]]; then
+    mk3_supervisor="$mk3_build/exe/bin/mk3-flight-supervisor"
+    [[ -x "$mk3_supervisor" ]] || { echo "Watchdog supervisor missing; run scripts/mk3/build.sh first" >&2; exit 2; }
+    mk3_tools+=("$mk3_supervisor")
+fi
 [[ ! -e "$mk3_cpu/cf/mgr.bin" && ! -L "$mk3_cpu/cf/mgr.bin" ]] || {
     echo "Move the MGR runtime state out of the install tree before packaging: $mk3_cpu/cf/mgr.bin" >&2; exit 2;
 }
@@ -48,7 +54,7 @@ mk3_interpreter=/lib/ld-linux-armhf.so.3
 }
 
 mapfile -d '' -t mk3_modules < <(find "$mk3_cpu" -type f -name '*.so' -print0)
-for mk3_elf in "$mk3_cpu/core-cpu1" "$mk3_sbtool" "${mk3_modules[@]}"; do
+for mk3_elf in "$mk3_cpu/core-cpu1" "${mk3_tools[@]}" "${mk3_modules[@]}"; do
     file "$mk3_elf" | grep -q 'ELF 32-bit.*ARM' || {
         echo "Not an ARM32 ELF: $mk3_elf" >&2; exit 2;
     }
@@ -71,15 +77,26 @@ for mk3_elf in "$mk3_cpu/core-cpu1" "$mk3_sbtool" "${mk3_modules[@]}"; do
 done
 
 [[ -f "$mk3_cpu/cf/cfe_es_startup.scr" ]] || { echo "Startup script absent" >&2; exit 2; }
-if [[ "$mk3_profile" == link ]] && ! awk -F '[, ]+' '/^CFE_APP/ && $2 == "mgr" && $3 == "MGR_AppMain" { found=1 } END { exit !found }' "$mk3_cpu/cf/cfe_es_startup.scr"; then
-    echo "MGR startup entry absent from link profile" >&2
-    exit 2
+if [[ "$mk3_profile" == link || "$mk3_profile" == watchdog ]]; then
+    awk -F '[, ]+' '/^CFE_APP/ && $2 == "mgr" && $3 == "MGR_AppMain" { found=1 } END { exit !found }' "$mk3_cpu/cf/cfe_es_startup.scr" || {
+        echo "MGR startup entry absent from $mk3_profile profile" >&2; exit 2;
+    }
 fi
-while IFS= read -r mk3_app; do
-    [[ -f "$mk3_cpu/cf/$mk3_app.so" ]] || {
+if [[ "$mk3_profile" == watchdog ]]; then
+    awk -F '[, ]+' '/^CFE_APP/ && $2 == "mk3_progress" && $3 == "MK3_ProgressMain" { found=1 } END { exit !found }' "$mk3_cpu/cf/cfe_es_startup.scr" || {
+        echo "Progress app startup entry absent from watchdog profile" >&2; exit 2;
+    }
+fi
+while read -r mk3_app mk3_entry; do
+    mk3_module="$mk3_cpu/cf/$mk3_app.so"
+    [[ -f "$mk3_module" ]] || {
         echo "Startup module absent from install tree: $mk3_app" >&2; exit 2;
     }
-done < <(awk -F '[, ]+' '/^CFE_(APP|LIB)/ {print $2}' "$mk3_cpu/cf/cfe_es_startup.scr")
+    readelf --wide --dyn-syms "$mk3_module" |
+        awk -v entry="$mk3_entry" '$4 == "FUNC" && $7 != "UND" && $8 == entry { found=1 } END { exit !found }' || {
+        echo "Startup entry not exported by $mk3_app.so: $mk3_entry" >&2; exit 2;
+    }
+done < <(awk -F '[, ]+' '/^CFE_(APP|LIB)/ {print $2, $3}' "$mk3_cpu/cf/cfe_es_startup.scr")
 [[ -f "$mk3_cpu/cf/to_lab_sub.tbl" ]] || { echo "TO_LAB table absent" >&2; exit 2; }
 for mk3_app in "${mk3_expected_modules[@]}"; do
     [[ -f "$mk3_cpu/cf/$mk3_app.so" ]] || {
@@ -98,11 +115,22 @@ mk3_stage="$mk3_dist/$mk3_name"
 mkdir -p "$mk3_stage"
 cp -a "$mk3_cpu" "$mk3_stage/cpu1"
 mkdir "$mk3_stage/bin"
-cp -a "$mk3_sbtool" "$mk3_stage/bin/sbtool"
+cp -a "${mk3_tools[@]}" "$mk3_stage/bin/"
+mk3_checksum_dirs=(cpu1 bin)
+case "$mk3_profile" in
+    link) mk3_unit=spicesat-cfs.service ;;
+    watchdog) mk3_unit=spicesat-cfs-watchdog.service ;;
+    *) mk3_unit= ;;
+esac
+if [[ -n "$mk3_unit" ]]; then
+    mkdir "$mk3_stage/boot"
+    cp "$mk3_repo/scripts/mk3/boot/$mk3_unit" "$mk3_stage/boot/"
+    mk3_checksum_dirs+=(boot)
+fi
 # Unstripped, the package is too big to copy over the board's debug console (about 2.5 KB/s);
 # the build tree keeps the symbols
 if [[ -n "$mk3_strip" ]]; then
-    find "$mk3_stage" -type f \( -name 'core-cpu1' -o -name '*.so' -o -name sbtool \) -exec "$mk3_strip" {} +
+    find "$mk3_stage" -type f \( -name 'core-cpu1' -o -name '*.so' -o -name sbtool -o -name mk3-flight-supervisor \) -exec "$mk3_strip" {} +
 fi
 mk3_startup=$(awk -F '[, ]+' '/^CFE_APP/ {printf "%s ", $2}' "$mk3_stage/cpu1/cf/cfe_es_startup.scr")
 
@@ -149,14 +177,22 @@ mk3_startup=$(awk -F '[, ]+' '/^CFE_APP/ {printf "%s ", $2}' "$mk3_stage/cpu1/cf
         echo "raspberry_pi.so is legacy reference code, not the separate PayOBC service."
     fi
     if [[ "$mk3_profile" == link ]]; then
-        echo "payload_if starts on /dev/ttyS3 (J14). Start cFS only once pl-rs422.service is active."
+        echo "payload_if starts inhibited. J14 (/dev/ttyS3) can open only during Experiment."
+        echo "Do not enable Experiment on hardware until the flight mappings are verified."
         echo "MGR starts and stores its state in cpu1/cf/mgr.bin. Start from a writable release."
+        echo "boot/spicesat-cfs.service is an opt-in systemd unit for /data/spicesat/current."
         echo "bin/sbtool and scripts/mk3/bench drive it from the board's shell or from OpenC3."
+    fi
+    if [[ "$mk3_profile" == watchdog ]]; then
+        echo "Watchdog verification candidate. Approved reset-capable BSP and J1 recovery required before activation."
+        echo "The stock interrupt-only DTB fails watchdog preflight. The approval file is provisioned separately."
+        echo "The optional boot/spicesat-cfs-watchdog.service owns the watchdog and launches cFS in canonical Safe."
+        echo "See docs/MK3_REV_E_FSW_BENCH.md and docs/MK3_WATCHDOG_PROGRESS.md."
     fi
 } > "$mk3_stage/README.txt"
 (
     cd "$mk3_stage"
-    find cpu1 bin -type f -print0 | sort -z | xargs -0 sha256sum
+    find "${mk3_checksum_dirs[@]}" -type f -print0 | sort -z | xargs -0 sha256sum
     sha256sum MANIFEST.txt
     sha256sum README.txt
 ) > "$mk3_stage/SHA256SUMS"

@@ -1,3 +1,5 @@
+/* The NOS3 actuator bindings describe only the simulation. */
+#define MGR_CFG_NOS3_MODE_OUTPUTS 0
 #include "../nos3_defs/cpu1_device_cfg.h"
 
 /* The pc-linux PSP maps ./cf to /cf. Keep the MGR state in the writable release. */
@@ -16,6 +18,8 @@
 ** descriptor, set when the port opens.
 */
 #define PAYLOAD_IF_CFG
+/* Keep J14 closed in the MK3 bench profiles until the flight bindings are approved. */
+#define PAYLOAD_IF_CFG_EXPERIMENT_LINK_ENABLED 0
 #define PAYLOAD_IF_CFG_STRING      "/dev/ttyS3"
 #define PAYLOAD_IF_CFG_HANDLE      0
 #define PAYLOAD_IF_CFG_BAUDRATE_HZ 115200

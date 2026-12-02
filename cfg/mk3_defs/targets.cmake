@@ -2,6 +2,7 @@
 #   base  cFS with ci_lab and to_lab
 #   star  every STAR hardware module compiled and packaged, none auto-started
 #   link  ci_lab, to_lab, MGR and payload_if started on the busOBC bench
+#   watchdog  link apps plus the progress probe for a supervised reset test
 # MK3_TOOLCHAIN picks the compiler: mk3-arm (GomSpace SDK or local Yocto tree, the default)
 # or mk3-armhf (Debian's cross compiler, in the container `make fsw-mk3` uses).
 if(NOT DEFINED MK3_PROFILE)
@@ -11,12 +12,14 @@ if(NOT DEFINED MK3_PROFILE)
     set(MK3_PROFILE base)
   endif()
 endif()
-if(NOT MK3_PROFILE MATCHES "^(base|star|link)$")
-  message(FATAL_ERROR "MK3_PROFILE must be base, star or link")
+if(NOT MK3_PROFILE MATCHES "^(base|star|link|watchdog)$")
+  message(FATAL_ERROR "MK3_PROFILE must be base, star, link or watchdog")
 endif()
 
 if(MK3_PROFILE STREQUAL "star")
   set(MISSION_NAME "SPICEsatMK3STAR")
+elseif(MK3_PROFILE STREQUAL "watchdog")
+  set(MISSION_NAME "SPICEsatMK3Watchdog")
 elseif(MK3_PROFILE STREQUAL "link")
   set(MISSION_NAME "SPICEsatMK3Link")
 else()
@@ -62,9 +65,9 @@ if(MK3_PROFILE STREQUAL "star")
     "${CMAKE_CURRENT_LIST_DIR}/../../components/thermal_control/fsw/cfs/platform_inc"
     "${CMAKE_CURRENT_LIST_DIR}/../../components/payload_if/fsw/cfs/platform_inc"
   )
-elseif(MK3_PROFILE STREQUAL "link")
-  # The link startup script starts MGR and payload_if alongside the lab apps.
-  list(APPEND cpu1_APPLIST hwlib mgr/fsw/cfs payload_if/fsw/cfs)
+elseif(MK3_PROFILE MATCHES "^(link|watchdog)$")
+  # Both profiles start MGR and payload_if. Only watchdog starts the progress probe.
+  list(APPEND cpu1_APPLIST hwlib mgr/fsw/cfs payload_if/fsw/cfs mk3_progress/fsw/cfs)
   set(cpu1_FILELIST)
   # payload_if includes MGR headers, and the TO_LAB table subscribes to MGR housekeeping.
   set(APPLICATION_PLATFORM_INC_LIST

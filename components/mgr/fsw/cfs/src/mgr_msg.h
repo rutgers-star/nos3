@@ -32,6 +32,51 @@
 */
 #define MGR_REQ_HK_TLM 0
 
+/* Spacecraft modes shared with housekeeping subscribers. */
+#define MGR_SAFE_MODE           1
+#define MGR_SAFE_REBOOT_MODE    2
+#define MGR_SCIENCE_MODE        3 /* Experiment */
+#define MGR_SCIENCE_REBOOT_MODE 4 /* Legacy simulation command value */
+#define MGR_IDLE_MODE           5
+
+/* The Table 18 attitude request. Detumble is a subordinate ADCS state. */
+#define MGR_ATTITUDE_FINE_SUN   1
+#define MGR_ATTITUDE_SLEW       2
+#define MGR_ATTITUDE_COARSE_SUN 3
+
+/* Bit assignments for the Table 18 configuration packet. */
+#define MGR_CFG_BUS_OBC           (1u << 0)
+#define MGR_CFG_PAY_OBC           (1u << 1)
+#define MGR_CFG_PAY_LINK          (1u << 2)
+#define MGR_CFG_SOH_STORAGE       (1u << 3)
+#define MGR_CFG_EXPERIMENT_STORE  (1u << 4)
+#define MGR_CFG_REACTION_WHEELS   (1u << 5)
+#define MGR_CFG_MAGNETORQUERS     (1u << 6)
+#define MGR_CFG_STAR_TRACKER      (1u << 7)
+#define MGR_CFG_IMU               (1u << 8)
+#define MGR_CFG_MAGNETOMETER      (1u << 9)
+#define MGR_CFG_DCE               (1u << 10)
+#define MGR_CFG_MSS_LSS           (1u << 11)
+#define MGR_CFG_CAMERA            (1u << 12)
+#define MGR_CFG_LED               (1u << 13)
+#define MGR_CFG_HEATER_CONTROL    (1u << 14)
+#define MGR_CFG_GROUND_COMMAND    (1u << 15)
+#define MGR_CFG_SOH_DOWNLINK      (1u << 16)
+#define MGR_CFG_EXPERIMENT_ACCESS (1u << 17) /* Idle eligibility, not an open downlink gate */
+#define MGR_CFG_EPS               (1u << 18) /* EPS, battery, and solar panels */
+#define MGR_CFG_ATTITUDE_COMMAND  (1u << 19) /* Mapped/sent result for Attitude */
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TlmHeader;
+    uint32                    DesiredOn;
+    uint32                    Mapped;
+    uint32                    Sent;
+    uint32                    Failed;
+    uint8                     Attitude;
+    uint8                     SpacecraftMode;
+} __attribute__((packed)) MGR_ModeCfg_tlm_t;
+
 /*
 ** Generic "no arguments" command type definition
 */
@@ -52,6 +97,19 @@ typedef struct
     uint8                   U8;
 
 } MGR_U8_cmd_t;
+
+/* The watchdog probe supplies a challenge and accepts only its matching reply. */
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CmdHeader;
+    uint32                  Challenge;
+} MGR_WatchdogReq_cmd_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TlmHeader;
+    uint32                    Challenge;
+} MGR_WatchdogAck_tlm_t;
 
 /*
 ** MGR housekeeping type definition
