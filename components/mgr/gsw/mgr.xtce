@@ -121,6 +121,15 @@
             <xtce:Enumeration value="5" label="IDLE"/>
           </xtce:EnumerationList>
         </xtce:EnumeratedArgumentType>
+        <xtce:EnumeratedArgumentType name="TRANSITION_EVENT_Type" shortDescription="Simulated transition input">
+          <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+          <xtce:EnumerationList>
+            <xtce:Enumeration value="1" label="CHECKOUT_READY"/>
+            <xtce:Enumeration value="2" label="EXPERIMENT_COMPLETE"/>
+            <xtce:Enumeration value="3" label="DETUMBLE_BEGIN"/>
+            <xtce:Enumeration value="4" label="DETUMBLE_COMPLETE"/>
+          </xtce:EnumerationList>
+        </xtce:EnumeratedArgumentType>
         <xtce:EnumeratedArgumentType name="AK_STATUS_Type" shortDescription="AK_STATUS_Type">
           <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
           <xtce:EnumerationList>
@@ -193,6 +202,34 @@
           </xtce:BaseMetaCommand>
           <xtce:ArgumentList/>
           <xtce:CommandContainer name="MGR_MGR_EXIT_SAFE_CC_CommandContainer">
+            <xtce:EntryList/>
+          </xtce:CommandContainer>
+        </xtce:MetaCommand>
+        <xtce:MetaCommand name="MGR_NOS3_TEST_TRANSITION_CC" shortDescription="Inject a mode transition input in the NOS3 simulator">
+          <xtce:BaseMetaCommand metaCommandRef="/CCSDS/CCSDS_TC">
+            <xtce:ArgumentAssignmentList>
+              <xtce:ArgumentAssignment argumentName="CCSDS_STREAMID" argumentValue="6392"/>
+              <xtce:ArgumentAssignment argumentName="CCSDS_FC" argumentValue="11"/>
+            </xtce:ArgumentAssignmentList>
+          </xtce:BaseMetaCommand>
+          <xtce:ArgumentList>
+            <xtce:Argument name="EVENT" argumentTypeRef="TRANSITION_EVENT_Type"/>
+          </xtce:ArgumentList>
+          <xtce:CommandContainer name="MGR_MGR_NOS3_TEST_TRANSITION_CC_CommandContainer">
+            <xtce:EntryList>
+              <xtce:ArgumentRefEntry argumentRef="EVENT"/>
+            </xtce:EntryList>
+          </xtce:CommandContainer>
+        </xtce:MetaCommand>
+        <xtce:MetaCommand name="MGR_ABORT_EXPERIMENT_CC" shortDescription="Abort an active experiment and return to IDLE">
+          <xtce:BaseMetaCommand metaCommandRef="/CCSDS/CCSDS_TC">
+            <xtce:ArgumentAssignmentList>
+              <xtce:ArgumentAssignment argumentName="CCSDS_STREAMID" argumentValue="6392"/>
+              <xtce:ArgumentAssignment argumentName="CCSDS_FC" argumentValue="12"/>
+            </xtce:ArgumentAssignmentList>
+          </xtce:BaseMetaCommand>
+          <xtce:ArgumentList/>
+          <xtce:CommandContainer name="MGR_MGR_ABORT_EXPERIMENT_CC_CommandContainer">
             <xtce:EntryList/>
           </xtce:CommandContainer>
         </xtce:MetaCommand>

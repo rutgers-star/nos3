@@ -527,19 +527,19 @@ LC_ADTEntry_t LC_DefaultADT[LC_MAX_ACTIONPOINTS] = {
          {/* (WP_0) */
           0, LC_RPN_EQUAL}},
 
-    /* #25 Science_Reboot to Science */
-    {.DefaultState      = LC_APSTATE_PASSIVE,
+    /* #25 (retired Experiment auto-resume) */
+    {.DefaultState      = LC_ACTION_NOT_USED,
      .MaxPassiveEvents  = 0,
      .MaxPassFailEvents = 0,
      .MaxFailPassEvents = 0,
-     .RTSId             = 25,
-     .MaxFailsBeforeRTS = 1,
+     .RTSId             = 0,
+     .MaxFailsBeforeRTS = 0,
      .EventType         = CFE_EVS_EventType_INFORMATION,
      .EventID           = LC_BASE_AP_EID + 25,
-     .EventText         = {"Sci_Reboot transition to Sci Now"},
+     .EventText         = {" "},
      .RPNEquation =
-         {/* (WP_25) */
-          25, LC_RPN_EQUAL}},
+         {/* (WP_0) */
+          0, LC_RPN_EQUAL}},
 
     /* #26 Armed the legacy demo RTS chain that writes MGR-controlled outputs directly. */
     {.DefaultState      = LC_ACTION_NOT_USED,

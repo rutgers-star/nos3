@@ -55,6 +55,7 @@ TELEMETRY MGR MODE_CFG LITTLE_ENDIAN "MGR Table 18 mode requests and software-bu
     STATE FINE_SUN 1
     STATE SLEW 2
     STATE COARSE_SUN 3
+    STATE RATE_DAMPING 4
   APPEND_ITEM    SPACECRAFT_MODE       8 UINT         "Spacecraft mode for these requests"
     STATE SAFE 1
     STATE SAFE_REBOOT 2

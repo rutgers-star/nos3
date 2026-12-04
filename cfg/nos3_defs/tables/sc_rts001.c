@@ -43,15 +43,6 @@ typedef struct
     /* 5 - Start RTS 3 for the remaining simulation sensors */
     SC_RtsEntryHeader_t hdr5;
     SC_RtsCmd_t cmd5;
-    /* 9 - Enable Science_Reboot to Science Mode RTS 25 */
-    SC_RtsEntryHeader_t hdr9;
-    SC_RtsCmd_t cmd9;
-    /* 10 - Reset Science_Reboot to Science AP */
-    SC_RtsEntryHeader_t hdr10;
-    LC_ResetAPStats_t cmd10;
-    /* 11 - Enable Science_Reboot to Science AP */
-    SC_RtsEntryHeader_t hdr11;
-    LC_SetAPState_t cmd11;
     /* 12 - Update Science Status in MGR */
     SC_RtsEntryHeader_t hdr12;
     MGR_U8_cmd_t cmd12;
@@ -100,25 +91,6 @@ SC_RtsTable001_t SC_Rts001 = {
         .hdr5.TimeTag = 1,
         .cmd5.CmdHeader = CFE_MSG_CMD_HDR_INIT(SC_CMD_MID, SC_MEMBER_SIZE(cmd5), SC_START_RTS_CC, 0x00),
         .cmd5.RtsId = 3,
-
-        /* AP26's legacy Science sequence can bypass MGR's Table 18 outputs. */
-        /* 9 - Enable Science Reboot to Science RTS: (25) */
-        .hdr9.TimeTag = 0,
-        .cmd9.CmdHeader = CFE_MSG_CMD_HDR_INIT(SC_CMD_MID, SC_MEMBER_SIZE(cmd9), SC_ENABLE_RTS_CC, 0x00),
-        .cmd9.RtsId = 25,
-        .cmd9.Padding = 0,
-
-        /* 10 - Reset Science_Reboot to Science Mode AP 25 */
-        .hdr10.TimeTag = 1,
-        .cmd10.CmdHeader = CFE_MSG_CMD_HDR_INIT(LC_CMD_MID, SC_MEMBER_SIZE(cmd10), LC_RESET_AP_STATS_CC, 0x00),
-        .cmd10.APNumber = 25,
-        .cmd10.Padding = 0,
-
-        /* 11 - Enable Science_Reboot to Science Mode AP 25*/
-        .hdr11.TimeTag = 1,
-        .cmd11.CmdHeader = CFE_MSG_CMD_HDR_INIT(LC_CMD_MID, SC_MEMBER_SIZE(cmd11), LC_SET_AP_STATE_CC, 0x00),
-        .cmd11.APNumber = 25,
-        .cmd11.NewAPState = LC_APSTATE_ACTIVE,
 
         /* 12 - Set Science Status to Off to avoid Confusion with reloaded Science Status */
         .hdr12.TimeTag = 1,

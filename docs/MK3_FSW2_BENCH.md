@@ -11,7 +11,7 @@ The December physical handoff reports all 27 hardline checks passed across the t
 | Send or exercise | Expected result |
 | --- | --- |
 | `MGR_SET_MODE` with `IDLE`, `SCIENCE`, `SCIENCE_REBOOT`, and the other Safe state | The mode stays at the exact starting value. Each blocked change emits MGR event 14. |
-| The MGR commands used by onboard RTSs (`SET_MODE SCIENCE` from RTS 025, `UPDATE_SCI_STATUS`, and `SCI_PASS_INC`) | The mode stays latched. Inject the same command packets from EGSE because the MK3 `link` profile does not start LC or SC. |
+| Replay `SET_MODE SCIENCE` from the retired RTS 025 and the onboard `UPDATE_SCI_STATUS` and `SCI_PASS_INC` command packets | The mode stays latched. Inject these packets from EGSE. The MK3 `link` profile runs without LC or SC. |
 | An invalid mode, unknown command code, and `EXIT_SAFE` with an extra payload byte | The mode stays latched. Capture MGR events 14, 10, and 2 respectively and the error counter. For mode 255, event 14 reports `Invalid mode commanded [255]`. Valid modes rejected by the latch use the `SET_MODE blocked by safe latch` text. |
 | Restart cFS from the same extracted package while latched | An intact saved record restores the starting Safe state. Record housekeeping after restart. |
 | Operator sends `BUSOBC MGR_EXIT_SAFE` once with no payload | `MGR_HK` changes to `IDLE` and MGR emits event 26. A repeat outside Safe emits event 27 and leaves `IDLE`. |

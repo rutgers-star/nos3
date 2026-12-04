@@ -26,6 +26,13 @@
 #define MGR_SET_HI_CC            8
 #define MGR_UPDATE_SCI_STATUS_CC 9
 #define MGR_EXIT_SAFE_CC         10 /* Dedicated operator command; never issue from an onboard sequence. */
+#define MGR_NOS3_TEST_TRANSITION_CC 11 /* Simulator stimulus. The MK3 rejects it. */
+#define MGR_ABORT_EXPERIMENT_CC     12
+
+#define MGR_TEST_CHECKOUT_READY      1
+#define MGR_TEST_EXPERIMENT_COMPLETE 2
+#define MGR_TEST_DETUMBLE_BEGIN      3
+#define MGR_TEST_DETUMBLE_COMPLETE   4
 
 /*
 ** Telemetry Request Command Codes
@@ -43,6 +50,7 @@
 #define MGR_ATTITUDE_FINE_SUN   1
 #define MGR_ATTITUDE_SLEW       2
 #define MGR_ATTITUDE_COARSE_SUN 3
+#define MGR_ATTITUDE_RATE_DAMPING 4
 
 /* Bit assignments for the Table 18 configuration packet. */
 #define MGR_CFG_BUS_OBC           (1u << 0)
@@ -65,6 +73,7 @@
 #define MGR_CFG_EXPERIMENT_ACCESS (1u << 17) /* Idle eligibility, not an open downlink gate */
 #define MGR_CFG_EPS               (1u << 18) /* EPS, battery, and solar panels */
 #define MGR_CFG_ATTITUDE_COMMAND  (1u << 19) /* Mapped/sent result for Attitude */
+#define MGR_CFG_SIM_STOP_BDOT     (1u << 20) /* Simulator recovery fallback, independent of desired attitude */
 
 typedef struct
 {

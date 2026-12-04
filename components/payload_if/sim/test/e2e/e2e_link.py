@@ -43,6 +43,11 @@ MGR_REQ_HK_MID = 0x18F9
 MGR_HK_MID = 0x08F8
 MGR_SET_MODE_CC = 2
 MGR_EXIT_SAFE_CC = 10
+MGR_NOS3_TEST_TRANSITION_CC = 11
+CHECKOUT_READY = 1
+EXPERIMENT_COMPLETE = 2
+DETUMBLE_BEGIN = 3
+DETUMBLE_COMPLETE = 4
 SAFE = 1
 SAFE_REBOOT = 2
 EXPERIMENT = 3
@@ -179,7 +184,18 @@ class Link:
     def mode_is(self, *modes):
         self.drain()
         self.uplink(cfs_command(MGR_REQ_HK_MID, 0))
-        return any(len(pkt) == 37 and pkt[18] in modes for pkt in self.collect(MGR_HK_MID, 2))
+        packets = [pkt for pkt in self.collect(MGR_HK_MID, 2) if len(pkt) == 37]
+        return bool(packets) and packets[-1][18] in modes
+
+    def simulate_transition(self, transition):
+        self.uplink(cfs_command(MGR_CMD_MID, MGR_NOS3_TEST_TRANSITION_CC, bytes([transition])))
+
+    def set_mode(self, mode):
+        self.uplink(cfs_command(MGR_CMD_MID, MGR_SET_MODE_CC, bytes([mode])))
+
+    def start_experiment(self):
+        self.simulate_transition(CHECKOUT_READY)
+        self.set_mode(EXPERIMENT)
 
 
 def main():
@@ -203,8 +219,14 @@ def main():
     hk = link.hk()
     if not check(hk is not None and hk["enabled"] == 0, "Idle keeps the PayOBC interface closed"):
         return
-    link.uplink(cfs_command(MGR_CMD_MID, MGR_SET_MODE_CC, bytes([EXPERIMENT])))
-    if not check(link.mode_is(EXPERIMENT), "explicitly enter the modeled NOS3 Experiment"):
+    link.set_mode(EXPERIMENT)
+    if not check(link.mode_is(IDLE), "raw Experiment request cannot bypass NOS3 checkout"):
+        return
+    link.start_experiment()
+    if not check(link.mode_is(EXPERIMENT), "fresh NOS3 checkout permits a modeled Experiment"):
+        return
+    link.set_mode(IDLE)
+    if not check(link.mode_is(EXPERIMENT), "ordinary Idle request does not interrupt an active Experiment"):
         return
     link.sim("RESET=0")
     time.sleep(1)
@@ -321,8 +343,32 @@ def main():
     check(after["cmd_err"] == before["cmd_err"] + 1,
           f"PAYLOAD_IF CommandErrorCount +1 for the refused forward ({before['cmd_err']} -> {after['cmd_err']})")
 
-    log("== 12. Enter Safe and inhibit the PayOBC while retaining ground SOH")
-    link.uplink(cfs_command(MGR_CMD_MID, MGR_SET_MODE_CC, bytes([SAFE])))
+    log("== 12. Completion returns to Idle and closes the PayOBC link")
+    link.simulate_transition(EXPERIMENT_COMPLETE)
+    check(link.mode_is(IDLE), "simulated completion reaches Idle")
+    hk = link.hk()
+    check(hk is not None and hk["enabled"] == 0, "completed Experiment closes the UART")
+    link.set_mode(EXPERIMENT)
+    check(link.mode_is(IDLE), "a completed Experiment needs another checkout")
+
+    log("== 13. Detumble preempts Experiment, holds the payload inhibit, then recovers to Idle")
+    link.start_experiment()
+    if not check(link.mode_is(EXPERIMENT), "new checkout permits the next Experiment"):
+        return
+    link.simulate_transition(DETUMBLE_BEGIN)
+    check(link.mode_is(IDLE), "detumble aborts Experiment with Idle as the top-level mode")
+    hk = link.hk()
+    check(hk is not None and hk["enabled"] == 0, "detumble closes the UART")
+    link.start_experiment()
+    check(link.mode_is(IDLE), "detumble blocks a new Experiment")
+    link.simulate_transition(DETUMBLE_COMPLETE)
+    check(link.mode_is(IDLE), "detumble completion retains Idle")
+
+    log("== 14. Enter Safe and inhibit the PayOBC while retaining ground SOH")
+    link.start_experiment()
+    if not check(link.mode_is(EXPERIMENT), "checkout is permitted again after detumble"):
+        return
+    link.set_mode(SAFE)
     check(link.mode_is(SAFE), "MGR enters Safe")
     hk = link.hk()
     check(hk is not None and hk["enabled"] == 0, "transition to Safe closes the UART and retains link housekeeping")

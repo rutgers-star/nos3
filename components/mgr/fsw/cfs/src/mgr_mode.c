@@ -22,6 +22,8 @@
 /* cfg/sims/nos3-simulator.xml maps EPS switch 1 to the simulated star tracker. */
 #define MGR_NOS3_TRACKER_SWITCH 1
 #define MGR_NOS3_WHEEL_COUNT    3
+#define MGR_NOS3_EPS_SWITCH_OFF 0x00
+#define MGR_NOS3_EPS_SWITCH_ON  0xAA
 
 static bool MGR_FinishModeCommand(CFE_MSG_Message_t *msg, CFE_MSG_FcnCode_t code)
 {
@@ -62,7 +64,7 @@ static bool MGR_SendTrackerPower(bool enabled)
         return false;
     }
     cmd.SwitchNumber = MGR_NOS3_TRACKER_SWITCH;
-    cmd.State        = enabled;
+    cmd.State        = enabled ? MGR_NOS3_EPS_SWITCH_ON : MGR_NOS3_EPS_SWITCH_OFF;
     return MGR_FinishModeCommand(msg, GENERIC_EPS_SWITCH_CC);
 }
 
@@ -84,7 +86,7 @@ static bool MGR_SendTrackerMode(bool enabled)
     return first && second;
 }
 
-static bool MGR_SendCoarseSunMode(void)
+static bool MGR_SendAdcsMode(uint8 mode)
 {
     Generic_ADCS_Mode_cmd_t cmd;
     CFE_MSG_Message_t      *msg = CFE_MSG_PTR(cmd.CmdHeader);
@@ -93,7 +95,7 @@ static bool MGR_SendCoarseSunMode(void)
     {
         return false;
     }
-    cmd.Mode = SUNSAFE_MODE;
+    cmd.Mode = mode;
     return MGR_FinishModeCommand(msg, GENERIC_ADCS_SET_MODE_CC);
 }
 
@@ -110,7 +112,7 @@ static void MGR_RecordModeCommand(MGR_ModeCfg_tlm_t *config, uint32 bit, bool se
     }
 }
 
-static void MGR_ApplyNos3Outputs(MGR_ModeCfg_tlm_t *config)
+static void MGR_ApplyNos3Outputs(MGR_ModeCfg_tlm_t *config, uint8 previous_attitude)
 {
     const bool wheels_on  = (config->DesiredOn & MGR_CFG_REACTION_WHEELS) != 0;
     const bool torquer_on = (config->DesiredOn & MGR_CFG_MAGNETORQUERS) != 0;
@@ -130,10 +132,18 @@ static void MGR_ApplyNos3Outputs(MGR_ModeCfg_tlm_t *config)
     MGR_RecordModeCommand(config, MGR_CFG_MAGNETOMETER, MGR_SendToggle(GENERIC_MAG_CMD_MID, GENERIC_MAG_ENABLE_CC));
     MGR_RecordModeCommand(config, MGR_CFG_HEATER_CONTROL, MGR_SendToggle(THERMAL_CMD_MID, THERMAL_ENABLE_CC));
 
-    /* The generic ADCS model has a coarse Sun-safe command; fine Sun pointing and slew are unmapped. */
-    if (config->Attitude == MGR_ATTITUDE_COARSE_SUN)
+    if (config->Attitude == MGR_ATTITUDE_RATE_DAMPING)
     {
-        MGR_RecordModeCommand(config, MGR_CFG_ATTITUDE_COMMAND, MGR_SendCoarseSunMode());
+        MGR_RecordModeCommand(config, MGR_CFG_ATTITUDE_COMMAND, MGR_SendAdcsMode(BDOT_MODE));
+    }
+    else if (config->Attitude == MGR_ATTITUDE_COARSE_SUN)
+    {
+        MGR_RecordModeCommand(config, MGR_CFG_ATTITUDE_COMMAND, MGR_SendAdcsMode(SUNSAFE_MODE));
+    }
+    else if (previous_attitude == MGR_ATTITUDE_RATE_DAMPING)
+    {
+        /* Use the available Sun controller to stop Bdot. Fine Sun pointing and slew remain unmapped. */
+        MGR_RecordModeCommand(config, MGR_CFG_SIM_STOP_BDOT, MGR_SendAdcsMode(SUNSAFE_MODE));
     }
 }
 #endif
@@ -147,6 +157,9 @@ uint8 MGR_SelectBootMode(uint8 saved_mode, bool canonical_safe)
 void MGR_ApplyModeOutputs(uint8 mode)
 {
     MGR_ModeCfg_tlm_t *config = &MGR_AppData.ModeConfig;
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+    const uint8 previous_attitude = config->Attitude;
+#endif
 
     config->DesiredOn = MGR_CFG_BUS_OBC | MGR_CFG_SOH_STORAGE | MGR_CFG_IMU | MGR_CFG_MAGNETOMETER |
                         MGR_CFG_HEATER_CONTROL | MGR_CFG_GROUND_COMMAND | MGR_CFG_SOH_DOWNLINK | MGR_CFG_EPS;
@@ -161,6 +174,11 @@ void MGR_ApplyModeOutputs(uint8 mode)
             config->DesiredOn |= MGR_CFG_EXPERIMENT_STORE | MGR_CFG_REACTION_WHEELS | MGR_CFG_MAGNETORQUERS |
                                  MGR_CFG_STAR_TRACKER | MGR_CFG_EXPERIMENT_ACCESS;
             config->Attitude = MGR_ATTITUDE_FINE_SUN;
+            if (MGR_AppData.Detumbling)
+            {
+                config->DesiredOn &= ~(MGR_CFG_STAR_TRACKER | MGR_CFG_EXPERIMENT_ACCESS);
+                config->Attitude = MGR_ATTITUDE_RATE_DAMPING;
+            }
             break;
         case MGR_SCIENCE_MODE:
             config->DesiredOn |= MGR_CFG_PAY_OBC | MGR_CFG_PAY_LINK | MGR_CFG_EXPERIMENT_STORE |
@@ -176,6 +194,6 @@ void MGR_ApplyModeOutputs(uint8 mode)
     }
 
 #if MGR_CFG_NOS3_MODE_OUTPUTS
-    MGR_ApplyNos3Outputs(config);
+    MGR_ApplyNos3Outputs(config, previous_attitude);
 #endif
 }

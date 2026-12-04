@@ -54,6 +54,10 @@ typedef struct
     */
     MGR_Hk_tlm_t HkTelemetryPkt; /* MGR Housekeeping Telemetry Packet */
     MGR_ModeCfg_tlm_t ModeConfig;
+    bool              Detumbling;
+    bool              PlannedSafeReboot;
+    uint64            CheckoutExpiresMs;
+    uint64            ExperimentDeadlineMs;
 
     /*
     ** Operational data  - not reported in housekeeping
@@ -89,5 +93,6 @@ void  MGR_RestoreHkFile(void);
 int32 MGR_VerifyCmdLength(CFE_MSG_Message_t *msg, uint16 expected_length);
 void  MGR_ApplyModeOutputs(uint8 mode);
 uint8 MGR_SelectBootMode(uint8 saved_mode, bool canonical_safe);
+void  MGR_CheckExperimentDeadline(uint64 now_ms);
 
 #endif /* _MGR_APP_H_ */

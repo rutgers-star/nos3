@@ -47,5 +47,8 @@
 
 /* Device specific telemetry event IDs */
 #define MGR_REQ_DATA_ERR_EID 32
+#define MGR_TEST_TRANSITION_INF_EID 33
+#define MGR_TEST_TRANSITION_ERR_EID 34
+#define MGR_EXPERIMENT_EXIT_INF_EID 35
 
 #endif /* _MGR_EVENTS_H_ */

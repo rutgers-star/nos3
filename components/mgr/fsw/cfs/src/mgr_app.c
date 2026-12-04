@@ -11,7 +11,14 @@
 */
 #include <arpa/inet.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <time.h>
 #include "mgr_app.h"
+
+#define MGR_NOS3_CHECKOUT_WINDOW_MS 5000u
+#define MGR_EXPERIMENT_LIMIT_MS 500000u
+#define MGR_EXPERIMENT_POLL_MS  20u
+#define MGR_SAVED_PLANNED_SAFE_REBOOT 0xA5u
 
 /*
 ** Global Data
@@ -100,10 +107,146 @@ static bool MGR_TransitionMode(uint8 mode)
     }
 
     MGR_AppData.HkTelemetryPkt.SpacecraftMode = mode;
+    MGR_AppData.PlannedSafeReboot = false;
+    MGR_AppData.CheckoutExpiresMs = 0;
+    if (mode != MGR_SCIENCE_MODE)
+    {
+        MGR_AppData.ExperimentDeadlineMs = 0;
+    }
     MGR_PublishHousekeeping();
     MGR_SaveHkFile();
     return true;
 }
+
+static uint64 MGR_MonotonicMs(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    {
+        return UINT64_MAX;
+    }
+    return (uint64)now.tv_sec * 1000u + (uint64)now.tv_nsec / 1000000u;
+}
+
+static void MGR_EndExperiment(const char *reason)
+{
+    MGR_TransitionMode(MGR_IDLE_MODE);
+    CFE_EVS_SendEvent(MGR_EXPERIMENT_EXIT_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "MGR: Experiment ended (%s); mode IDLE", reason);
+}
+
+void MGR_CheckExperimentDeadline(uint64 now_ms)
+{
+    if (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE &&
+        MGR_AppData.ExperimentDeadlineMs != 0 && now_ms >= MGR_AppData.ExperimentDeadlineMs)
+    {
+        MGR_EndExperiment(now_ms == UINT64_MAX ? "clock unavailable" : "time limit reached");
+    }
+}
+
+static void MGR_DelayExperimentPoll(uint64 now_ms)
+{
+    const uint64 deadline_ms = MGR_AppData.ExperimentDeadlineMs;
+    if (deadline_ms > now_ms)
+    {
+        const uint64 next_poll_ms = now_ms + MGR_EXPERIMENT_POLL_MS;
+        const uint64 wake_ms = deadline_ms < next_poll_ms ? deadline_ms : next_poll_ms;
+        const struct timespec wake_at = {
+            .tv_sec = (time_t)(wake_ms / 1000u),
+            .tv_nsec = (long)(wake_ms % 1000u) * 1000000L,
+        };
+
+        /* Keep this delay independent of both the wall clock and NOS3 simulation time. */
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake_at, NULL);
+    }
+}
+
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+static bool MGR_StartSimulatedExperiment(void)
+{
+    const uint64 now_ms = MGR_MonotonicMs();
+    const uint64 checkout_expiry = MGR_AppData.CheckoutExpiresMs;
+
+    /* Each run needs a fresh simulator checkout. Consume it even on a failed request. */
+    MGR_AppData.CheckoutExpiresMs = 0;
+    if (MGR_AppData.HkTelemetryPkt.SpacecraftMode != MGR_IDLE_MODE || MGR_AppData.Detumbling ||
+        now_ms >= checkout_expiry)
+    {
+        return false;
+    }
+
+    MGR_AppData.ExperimentDeadlineMs = now_ms + MGR_EXPERIMENT_LIMIT_MS;
+    if (!MGR_TransitionMode(MGR_SCIENCE_MODE))
+    {
+        MGR_AppData.ExperimentDeadlineMs = 0;
+        return false;
+    }
+    return true;
+}
+
+static bool MGR_SetSimulatedDetumble(bool active)
+{
+    MGR_AppData.Detumbling = active;
+    MGR_AppData.CheckoutExpiresMs = 0;
+    if (active && MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE)
+    {
+        MGR_EndExperiment("ADCS detumble");
+        return true;
+    }
+
+    /* Detumble changes the ADCS configuration without releasing a Safe latch. */
+    MGR_ApplyModeOutputs(MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+    MGR_ReportModeDispatchFailure();
+    if (!active && MGR_AppData.ModeConfig.Failed != 0)
+    {
+        /* Keep the restrictive overlay if the simulator rejected recovery dispatch. */
+        MGR_AppData.Detumbling = true;
+        MGR_ApplyModeOutputs(MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+        MGR_ReportModeDispatchFailure();
+        MGR_PublishHousekeeping();
+        return false;
+    }
+    MGR_PublishHousekeeping();
+    return true;
+}
+
+static bool MGR_ApplySimulatedTransition(uint8 event)
+{
+    const uint8 mode = MGR_AppData.HkTelemetryPkt.SpacecraftMode;
+    switch (event)
+    {
+        case MGR_TEST_CHECKOUT_READY:
+        {
+            const uint64 now_ms = MGR_MonotonicMs();
+            if (mode != MGR_IDLE_MODE || MGR_AppData.Detumbling || now_ms == UINT64_MAX)
+            {
+                return false;
+            }
+            MGR_AppData.CheckoutExpiresMs = now_ms + MGR_NOS3_CHECKOUT_WINDOW_MS;
+            return true;
+        }
+        case MGR_TEST_EXPERIMENT_COMPLETE:
+            if (mode != MGR_SCIENCE_MODE)
+            {
+                return false;
+            }
+            MGR_EndExperiment("simulated completion");
+            return true;
+        case MGR_TEST_DETUMBLE_BEGIN:
+        case MGR_TEST_DETUMBLE_COMPLETE:
+        {
+            const bool active = event == MGR_TEST_DETUMBLE_BEGIN;
+            if (MGR_AppData.Detumbling == active)
+            {
+                return false;
+            }
+            return MGR_SetSimulatedDetumble(active);
+        }
+        default:
+            return false;
+    }
+}
+#endif
 
 /*
 ** Application entry point and main process loop
@@ -144,12 +287,19 @@ void MGR_AppMain(void)
         */
         CFE_ES_PerfLogExit(MGR_PERF_ID);
 
-        /*
-        ** Pend on the arrival of the next Software Bus message
-        ** Note that this is the standard, but timeouts are available
-        */
-        status =
-            CFE_SB_ReceiveBuffer((CFE_SB_Buffer_t **)&MGR_AppData.MsgPtr, MGR_AppData.CmdPipe, CFE_SB_PEND_FOREVER);
+        /* A timed SB wait uses wall time in NOS3 OSAL. Poll while an Experiment has a deadline. */
+        const bool timed_experiment = MGR_AppData.ExperimentDeadlineMs != 0;
+        status = CFE_SB_ReceiveBuffer((CFE_SB_Buffer_t **)&MGR_AppData.MsgPtr, MGR_AppData.CmdPipe,
+                                     timed_experiment ? CFE_SB_POLL : CFE_SB_PEND_FOREVER);
+        if (timed_experiment)
+        {
+            const uint64 now_ms = MGR_MonotonicMs();
+            MGR_CheckExperimentDeadline(now_ms);
+            if (status == CFE_SB_NO_MESSAGE)
+            {
+                MGR_DelayExperimentPoll(now_ms);
+            }
+        }
 
         /*
         ** Begin performance metrics on anything after this line. This will help to determine
@@ -166,7 +316,7 @@ void MGR_AppMain(void)
         {
             MGR_ProcessCommandPacket();
         }
-        else
+        else if (status != CFE_SB_NO_MESSAGE || !timed_experiment)
         {
             CFE_EVS_SendEvent(MGR_PIPE_ERR_EID, CFE_EVS_EventType_ERROR, "MGR: SB Pipe Read Error = %d", (int)status);
             MGR_AppData.RunStatus = CFE_ES_RunStatus_APP_ERROR;
@@ -192,6 +342,9 @@ int32 MGR_AppInit(void)
     int32 status = OS_SUCCESS;
 
     MGR_AppData.RunStatus = CFE_ES_RunStatus_APP_RUN;
+    MGR_AppData.Detumbling = false;
+    MGR_AppData.CheckoutExpiresMs = 0;
+    MGR_AppData.ExperimentDeadlineMs = 0;
 
     /*
     ** Register the events
@@ -391,6 +544,32 @@ void MGR_ProcessGroundCommand(void)
                                       "MGR: Experiment blocked; flight mode outputs are unmapped");
                 }
 #endif
+                else if (mode_cmd->U8 == MGR_SCIENCE_REBOOT_MODE ||
+                         (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE &&
+                          mode_cmd->U8 != MGR_SAFE_MODE && mode_cmd->U8 != MGR_SAFE_REBOOT_MODE))
+                {
+                    MGR_RecordModeCommandError();
+                    CFE_EVS_SendEvent(MGR_CMD_SETMODE_ERR_EID, CFE_EVS_EventType_ERROR,
+                                      "MGR: SET_MODE cannot resume or terminate Experiment; mode remains [%d]",
+                                      MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+                }
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+                else if (mode_cmd->U8 == MGR_SCIENCE_MODE)
+                {
+                    if (MGR_StartSimulatedExperiment())
+                    {
+                        CFE_EVS_SendEvent(MGR_CMD_SETMODE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                                          "MGR: Set mode command received [%d]", MGR_SCIENCE_MODE);
+                    }
+                    else
+                    {
+                        MGR_RecordModeCommandError();
+                        CFE_EVS_SendEvent(MGR_CMD_SETMODE_ERR_EID, CFE_EVS_EventType_ERROR,
+                                          "MGR: Experiment start rejected; requires Idle and fresh simulator checkout");
+                        MGR_PublishHousekeeping();
+                    }
+                }
+#endif
                 else if (MGR_TransitionMode(mode_cmd->U8))
                 {
                     CFE_EVS_SendEvent(MGR_CMD_SETMODE_INF_EID, CFE_EVS_EventType_INFORMATION,
@@ -410,21 +589,19 @@ void MGR_ProcessGroundCommand(void)
         case MGR_REBOOT_PREP_CC:
             if (MGR_VerifyCmdLength(MGR_AppData.MsgPtr, sizeof(MGR_NoArgs_cmd_t)) == OS_SUCCESS)
             {
-                if ((MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE) ||
-                    (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_REBOOT_MODE))
+                MGR_AppData.CheckoutExpiresMs = 0;
+                if (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SAFE_MODE)
                 {
-                    MGR_TransitionMode(MGR_SCIENCE_REBOOT_MODE);
-                    CFE_EVS_SendEvent(MGR_CMD_REBOOT_PREP_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "MGR: Reboot prep commanded, mode now SCIENCE_REBOOT_MODE [%d]",
-                                      MGR_AppData.HkTelemetryPkt.SpacecraftMode);
+                    MGR_AppData.PlannedSafeReboot = true;
+                    MGR_SaveHkFile();
                 }
-                else
+                else if (MGR_AppData.HkTelemetryPkt.SpacecraftMode != MGR_SAFE_REBOOT_MODE)
                 {
                     MGR_TransitionMode(MGR_SAFE_REBOOT_MODE);
-                    CFE_EVS_SendEvent(MGR_CMD_REBOOT_PREP_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "MGR: Reboot prep commanded, mode now SAFE_REBOOT_MODE [%d]",
-                                      MGR_AppData.HkTelemetryPkt.SpacecraftMode);
                 }
+                CFE_EVS_SendEvent(MGR_CMD_REBOOT_PREP_INF_EID, CFE_EVS_EventType_INFORMATION,
+                                  "MGR: Reboot prep commanded, mode now [%d]",
+                                  MGR_AppData.HkTelemetryPkt.SpacecraftMode);
             }
             break;
 
@@ -571,6 +748,40 @@ void MGR_ProcessGroundCommand(void)
             }
             break;
 
+        case MGR_NOS3_TEST_TRANSITION_CC:
+            if (MGR_VerifyCmdLength(MGR_AppData.MsgPtr, sizeof(MGR_U8_cmd_t)) == OS_SUCCESS)
+            {
+                const uint8 event = ((const MGR_U8_cmd_t *)MGR_AppData.MsgPtr)->U8;
+#if MGR_CFG_NOS3_MODE_OUTPUTS
+                if (MGR_ApplySimulatedTransition(event))
+                {
+                    CFE_EVS_SendEvent(MGR_TEST_TRANSITION_INF_EID, CFE_EVS_EventType_INFORMATION,
+                                      "MGR: Simulator transition stimulus [%u] accepted", (unsigned int)event);
+                    break;
+                }
+#endif
+                MGR_RecordModeCommandError();
+                CFE_EVS_SendEvent(MGR_TEST_TRANSITION_ERR_EID, CFE_EVS_EventType_ERROR,
+                                  "MGR: Simulator transition stimulus [%u] rejected", (unsigned int)event);
+            }
+            break;
+
+        case MGR_ABORT_EXPERIMENT_CC:
+            if (MGR_VerifyCmdLength(MGR_AppData.MsgPtr, sizeof(MGR_NoArgs_cmd_t)) == OS_SUCCESS)
+            {
+                if (MGR_AppData.HkTelemetryPkt.SpacecraftMode == MGR_SCIENCE_MODE)
+                {
+                    MGR_EndExperiment("ground abort");
+                }
+                else
+                {
+                    MGR_RecordModeCommandError();
+                    CFE_EVS_SendEvent(MGR_TEST_TRANSITION_ERR_EID, CFE_EVS_EventType_ERROR,
+                                      "MGR: Abort rejected outside Experiment");
+                }
+            }
+            break;
+
         /*
         ** Invalid Command Codes
         */
@@ -658,14 +869,23 @@ void MGR_SaveHkFile(void)
 {
     const char *pending_path = MGR_CFG_FILE_PATH ".tmp";
     osal_id_t osal_fd;
+    uint8 snapshot[sizeof(MGR_Hk_tlm_t) + 1];
+    size_t snapshot_size = sizeof(MGR_Hk_tlm_t);
+
+    memcpy(snapshot, &MGR_AppData.HkTelemetryPkt, snapshot_size);
+    if (MGR_AppData.PlannedSafeReboot)
+    {
+        /* Preserve SAFE in telemetry and store preparation separately from the packet. */
+        snapshot[snapshot_size++] = MGR_SAVED_PLANNED_SAFE_REBOOT;
+    }
 
     /* Replace the previous snapshot only after a complete write. A restart
      * must never restore a partially written packet. */
     if (OS_OpenCreate(&osal_fd, pending_path, OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY) == OS_SUCCESS)
     {
-        int32 written = OS_write(osal_fd, &MGR_AppData.HkTelemetryPkt, sizeof(MGR_Hk_tlm_t));
+        int32 written = OS_write(osal_fd, snapshot, snapshot_size);
         int32 closed = OS_close(osal_fd);
-        if (written == sizeof(MGR_Hk_tlm_t) && closed == OS_SUCCESS &&
+        if (written == (int32)snapshot_size && closed == OS_SUCCESS &&
             OS_rename(pending_path, MGR_CFG_FILE_PATH) == OS_SUCCESS)
         {
             return;
@@ -683,7 +903,9 @@ void MGR_RestoreHkFile(void)
 {
     const size_t payload_offset = offsetof(MGR_Hk_tlm_t, CommandErrorCount);
     const size_t mode_offset = offsetof(MGR_Hk_tlm_t, SpacecraftMode);
-    uint8 saved[sizeof(MGR_Hk_tlm_t) + 1];
+    const size_t packet_size = sizeof(MGR_Hk_tlm_t);
+    uint8 saved[sizeof(MGR_Hk_tlm_t) + 2];
+    bool planned_safe_reboot = false;
     osal_id_t osal_fd;
     uint8 saved_mode;
 
@@ -691,15 +913,18 @@ void MGR_RestoreHkFile(void)
      * data from a complete saved packet. */
     CFE_MSG_Init(CFE_MSG_PTR(MGR_AppData.HkTelemetryPkt.TlmHeader), CFE_SB_ValueToMsgId(MGR_HK_TLM_MID),
                  MGR_HK_TLM_LNGTH);
+    MGR_AppData.PlannedSafeReboot = false;
     if (OS_OpenCreate(&osal_fd, MGR_CFG_FILE_PATH, OS_FILE_FLAG_NONE, OS_READ_ONLY) == OS_SUCCESS)
     {
         int32 size_read = OS_TimedRead(osal_fd, saved, sizeof(saved), 500);
         OS_close(osal_fd);
-        if (size_read == (int32)sizeof(MGR_Hk_tlm_t) && saved[mode_offset] >= MGR_SAFE_MODE &&
+        planned_safe_reboot = size_read == (int32)(packet_size + 1) && saved[mode_offset] == MGR_SAFE_MODE &&
+                              saved[packet_size] == MGR_SAVED_PLANNED_SAFE_REBOOT;
+        if ((size_read == (int32)packet_size || planned_safe_reboot) && saved[mode_offset] >= MGR_SAFE_MODE &&
             saved[mode_offset] <= MGR_IDLE_MODE)
         {
             memcpy((uint8 *)&MGR_AppData.HkTelemetryPkt + payload_offset, saved + payload_offset,
-                   sizeof(MGR_Hk_tlm_t) - payload_offset);
+                   packet_size - payload_offset);
         }
     }
 
@@ -711,7 +936,7 @@ void MGR_RestoreHkFile(void)
         /* This launch policy applies to every cause, including an unknown reset cause. */
         OS_printf("MGR: Supervised startup selects SAFE\n");
     }
-    else if (saved_mode == MGR_SAFE_REBOOT_MODE)
+    else if (saved_mode == MGR_SAFE_REBOOT_MODE || planned_safe_reboot)
     {
         MGR_AppData.HkTelemetryPkt.BootCounter++;
     }
