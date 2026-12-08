@@ -3,8 +3,9 @@
 **
 ** Expected frames are literal byte vectors computed independently with
 ** Python binascii.crc_hqx (CRC-16/CCITT-FALSE over LENGTH + BODY), not with
-** the payload-link encoder under test. Packet fields follow the Pi bench
-** command, response, and heartbeat definitions.
+** the payload-link encoder under test. Commands and responses follow ICD RevB
+** sections 5.2 and 5.4 with the D7 command counter, as PiDaemon reads and
+** writes them; the heartbeat follows section 5.3.
 */
 #include <gtest/gtest.h>
 
@@ -21,17 +22,17 @@ using Nos3::PayObcLinkModel;
 
 namespace
 {
-    /* Run Experiment (opcode 0x20) for IDs 1 and 2. */
-    const Bytes CMD_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0B, 0x10, 0x10, 0xC0, 0x00,
-                             0x00, 0x04, 0x20, 0x00, 0x00, 0x00, 0x01, 0x09, 0xCF};
-    const Bytes CMD2_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0B, 0x10, 0x10, 0xC0, 0x01,
-                              0x00, 0x04, 0x20, 0x00, 0x00, 0x00, 0x02, 0x7E, 0x7F};
+    /* Run Experiment (opcode 0x20) for IDs 1 and 2, command counters 0x0A01 and 0x0A02. */
+    const Bytes CMD_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0D, 0x10, 0x10, 0xC0, 0x00, 0x00,
+                             0x06, 0x20, 0x0A, 0x01, 0x00, 0x00, 0x00, 0x01, 0x1D, 0xB8};
+    const Bytes CMD2_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0D, 0x10, 0x10, 0xC0, 0x01, 0x00,
+                              0x06, 0x20, 0x0A, 0x02, 0x00, 0x00, 0x00, 0x02, 0xAC, 0x4C};
 
-    /* APID 0x012 ACK for opcode 0x20, with sequence counts 0 and 1. */
-    const Bytes RSP0_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x08, 0x00, 0x12,
-                              0xC0, 0x00, 0x00, 0x01, 0x20, 0x00, 0x10, 0xB8};
-    const Bytes RSP1_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x08, 0x00, 0x12,
-                              0xC0, 0x01, 0x00, 0x01, 0x20, 0x00, 0xBA, 0xE9};
+    /* APID 0x012 ACK for those two commands, with sequence counts 0 and 1. */
+    const Bytes RSP0_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0A, 0x00, 0x12, 0xC0,
+                              0x00, 0x00, 0x03, 0x20, 0x0A, 0x01, 0x00, 0x35, 0x60};
+    const Bytes RSP1_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x0A, 0x00, 0x12, 0xC0,
+                              0x01, 0x00, 0x03, 0x20, 0x0A, 0x02, 0x00, 0xD8, 0x52};
 
     /* Requested heartbeat after reset(0x1234): MET 0, idle, 36 C, 32000 MB. */
     const Bytes REQ_HEARTBEAT_SEED_FRAME = {0x1A, 0xCF, 0xFC, 0x1D, 0x00, 0x18, 0x00, 0x11, 0xD2, 0x34,
@@ -145,13 +146,14 @@ TEST(PayObcLinkModel, SequenceCountWrapsAt14Bits)
     EXPECT_EQ(d.bodies[1][3], 0x00);
 }
 
-TEST(PayObcLinkModel, RejectsShortAndOldCounterFormatCommands)
+TEST(PayObcLinkModel, RejectsShortAndCounterlessCommands)
 {
     PayObcLinkModel model(0);
 
-    /* These frames meet the link length bounds but not the Pi command length. */
+    /* These frames meet the link length bounds but not the 7-byte command length.
+       Five data bytes is the earlier layout without the command counter. */
     feed(model, frame_of(command_packet(1)));
-    feed(model, frame_of(command_packet(7)));
+    feed(model, frame_of(command_packet(5)));
     const Bytes max_frame = frame_of(command_packet(PL_MAX_BODY_LEN - 6));
     ASSERT_EQ(max_frame.size(), static_cast<std::size_t>(PL_MAX_FRAME_LEN));
     feed(model, max_frame);
@@ -323,7 +325,7 @@ TEST(PayObcLinkModel, PartialOutputIsDeliveredAcrossWrites)
         collected.insert(collected.end(), chunk.begin(), chunk.end());
         writes++;
     }
-    EXPECT_EQ(writes, 4); /* 16 bytes in writes of at most 5 */
+    EXPECT_EQ(writes, 4); /* 18 bytes in writes of at most 5 */
     EXPECT_EQ(collected, RSP0_FRAME);
     EXPECT_TRUE(model.drain(5).empty());
 }
@@ -458,7 +460,8 @@ TEST(PayObcLinkModel, HeartbeatCarriesTimeStateAndExperiment)
 {
     PayObcLinkModel model;
     feed(model, CMD2_FRAME);
-    EXPECT_EQ(model.drain(UNLIMITED), RSP0_FRAME);
+    const Decoded reply = decode_all(model.drain(UNLIMITED));
+    EXPECT_EQ(reply.bodies, std::vector<Bytes>{(Bytes{0x00, 0x12, 0xC0, 0x00, 0x00, 0x03, 0x20, 0x0A, 0x02, 0x00})});
     model.advance_time(999000);
     EXPECT_EQ(model.pending_tx_bytes(), 0u);
     model.advance_time(1000);
@@ -472,14 +475,14 @@ TEST(PayObcLinkModel, HeartbeatCarriesTimeStateAndExperiment)
 TEST(PayObcLinkModel, TimeSyncUsesAllFourArgumentBytesAndUnknownOpcodeNacks)
 {
     PayObcLinkModel model;
-    feed(model, frame_of({0x10, 0x10, 0xC0, 0x00, 0x00, 0x04, 0x03, 0x01, 0x23, 0x45, 0x67}));
-    feed(model, frame_of(command_packet(5, 0x7E)));
+    feed(model, frame_of({0x10, 0x10, 0xC0, 0x00, 0x00, 0x06, 0x03, 0x00, 0x07, 0x01, 0x23, 0x45, 0x67}));
+    feed(model, frame_of(command_packet(7, 0x7E))); /* counter bytes 0x01 0x02 */
     model.request_heartbeat();
 
     const Decoded d = decode_all(model.drain(UNLIMITED));
     ASSERT_EQ(d.bodies.size(), 3u);
-    EXPECT_EQ(d.bodies[0], (Bytes{0x00, 0x12, 0xC0, 0x00, 0x00, 0x01, 0x03, 0x00}));
-    EXPECT_EQ(d.bodies[1], (Bytes{0x00, 0x12, 0xC0, 0x01, 0x00, 0x01, 0x7E, 0x01}));
+    EXPECT_EQ(d.bodies[0], (Bytes{0x00, 0x12, 0xC0, 0x00, 0x00, 0x03, 0x03, 0x00, 0x07, 0x00}));
+    EXPECT_EQ(d.bodies[1], (Bytes{0x00, 0x12, 0xC0, 0x01, 0x00, 0x03, 0x7E, 0x01, 0x02, 0x01}));
     EXPECT_EQ(d.bodies[2], (Bytes{0x00, 0x11, 0xC0, 0x02, 0x00, 0x11,
                                 0x00, 0x00, 0x00, 0x00, 0x01, 0x23, 0x45, 0x67,
                                 0x00, 0x00, 0x42, 0x10, 0x00, 0x00, 0x00, 0x00, 0x7D, 0x00}));
@@ -496,4 +499,16 @@ TEST(PayObcLinkModel, PeriodicHeartbeatDoesNotConsumeCommandFault)
     ASSERT_EQ(d.bodies.size(), 1u);
     EXPECT_EQ(d.bodies[0][1], STAR_APID_PAYLOAD_TELEMETRY);
     EXPECT_EQ(d.bad_crc, 1);
+}
+
+TEST(PayObcLinkModel, ResponseEchoesCommandCounterAtItsLimits)
+{
+    PayObcLinkModel model;
+    feed(model, frame_of({0x10, 0x10, 0xC0, 0x00, 0x00, 0x06, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}));
+    feed(model, frame_of({0x10, 0x10, 0xC0, 0x01, 0x00, 0x06, 0x20, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}));
+
+    const Decoded d = decode_all(model.drain(UNLIMITED));
+    ASSERT_EQ(d.bodies.size(), 2u);
+    EXPECT_EQ(d.bodies[0], (Bytes{0x00, 0x12, 0xC0, 0x00, 0x00, 0x03, 0x21, 0x00, 0x00, 0x00})); /* abort ACK */
+    EXPECT_EQ(d.bodies[1], (Bytes{0x00, 0x12, 0xC0, 0x01, 0x00, 0x03, 0x20, 0xFF, 0xFF, 0x01})); /* experiment 0 NACK */
 }

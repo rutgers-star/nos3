@@ -21,7 +21,8 @@ namespace Nos3
         const std::uint16_t CCSDS_SEQ_FLAGS_MASK = 0xC000;
         const std::uint16_t CCSDS_SEQ_FLAGS_UNSEGMENTED = 0xC000;
         const std::uint16_t CCSDS_SEQ_COUNT_MASK = 0x3FFF;
-        const std::size_t COMMAND_DATA_LEN = 5;
+        /* ICD RevB 5.2 (D7): opcode, command counter, argument */
+        const std::size_t COMMAND_DATA_LEN = 7;
         const std::uint64_t HEARTBEAT_PERIOD_US = 1000000;
         const std::uint8_t IDLE = 0x00;
         const std::uint8_t EXPERIMENT_RUNNING = 0x01;
@@ -176,17 +177,18 @@ namespace Nos3
 
     void PayObcLinkModel::handle_command(const std::uint8_t *body, std::size_t len)
     {
-        /* PiDaemon uses exactly one opcode byte followed by a big-endian argument. */
+        /* An opcode byte, the big-endian command counter, then the big-endian argument */
         if (len != CCSDS_PRIMARY_HEADER_LEN + COMMAND_DATA_LEN)
         {
             _counters.packets_malformed++;
-            log("dropped packet: PayOBC command must have 5 data bytes");
+            log("dropped packet: PayOBC command must have 7 data bytes");
             return;
         }
 
         const std::uint8_t *data = &body[CCSDS_PRIMARY_HEADER_LEN];
         const std::uint8_t opcode = data[0];
-        const std::uint32_t argument = read_be32(data + 1);
+        const std::uint16_t counter = read_be16(data + 1);
+        const std::uint32_t argument = read_be32(data + 3);
         std::uint8_t result = 0; /* ACK */
 
         switch (opcode)
@@ -221,7 +223,10 @@ namespace Nos3
 
         _counters.commands_accepted++;
         log("accepted command packet " + hex_bytes(body, len));
-        emit_telemetry(STAR_APID_PAYLOAD_COMMAND_RESPONSE, {opcode, result}, true);
+        /* ICD RevB 5.4 (D7): the response echoes the command counter */
+        emit_telemetry(STAR_APID_PAYLOAD_COMMAND_RESPONSE,
+                       {opcode, static_cast<std::uint8_t>(counter >> 8), static_cast<std::uint8_t>(counter & 0xFF), result},
+                       true);
     }
 
     void PayObcLinkModel::advance_time(std::uint64_t elapsed_us)

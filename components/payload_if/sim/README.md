@@ -46,7 +46,8 @@ Input:
   - Sequence flags are `11` (unsegmented).
   - The APID passes `star_payload_apid_allowed_bus_to_pay()`.
 - APID `0x010` must also be a telecommand with no secondary header (ICD RevB D6)
-  and have exactly five data bytes: an opcode and a big-endian uint32 argument.
+  and have exactly seven data bytes: an opcode, a big-endian uint16 command
+  counter (ICD RevB D7), and a big-endian uint32 argument.
 - Other allowed APIDs are counted as unhandled and get no response.
 
 Output:
@@ -60,9 +61,13 @@ Output:
 
 ## Pi command response and heartbeat
 
-The simulator uses the wire format in the Pi bench OpenC3 definitions. Command
-responses use primary header packet ID `00 12` and two data bytes: the opcode
-and result (`00` ACK, `01` NACK). The model handles DCE authority grant/revoke
+The simulator uses the ICD RevB wire format with the D7 command counter, as
+PiDaemon implements it. Command responses use primary header packet ID `00 12`
+and four data bytes: the opcode, the command counter copied from the command
+(big-endian), and the result (`00` ACK, `01` NACK). The simulator does not keep
+counter history, so a repeated counter is executed again; the D7 rule that a
+resend is re-acknowledged without being re-executed is not modeled. The model
+handles DCE authority grant/revoke
 (ACK), time sync, run/abort experiment, and emergency halt. An unknown opcode is
 NACKed. The authority commands acknowledge receipt without modeling attitude control.
 
@@ -177,9 +182,10 @@ In the OpenC3 UI (http://localhost:2900):
 
 1. **Command Sender**: send `PAYLOAD_IF_DEBUG PAYLOAD_IF_ENABLE_CC`.
 2. **Command Sender**: send `PAYLOAD_IF_DEBUG PAYOBC_CMD`. The defaults run
-   experiment 1 (opcode `0x20`, argument 1).
+   experiment 1 (opcode `0x20`, argument 1) with command counter 1. Change
+   `COMMAND_COUNTER` for each new command.
 3. **Packet Viewer**: `PAYLOAD_IF_DEBUG PAYOBC_CMD_RESPONSE` shows the echoed
-   opcode and ACK/NACK. `PAYLOAD_IF_DEBUG PAYOBC_HEARTBEAT` shows the elapsed
+   opcode, command counter, and ACK/NACK. `PAYLOAD_IF_DEBUG PAYOBC_HEARTBEAT` shows the elapsed
    time and active experiment. Both show the BusOBC receive timestamp in
    `CCSDS_SECONDS` and `CCSDS_SUBSECS`.
 4. **Command Sender**, target `SIM_CMDBUS_BRIDGE`: the `PAYLOAD_IF_SIM_*`

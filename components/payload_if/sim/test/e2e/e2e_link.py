@@ -10,7 +10,8 @@ Runs inside a container on the same Docker network as the flight software
   The startup RTS points TO_LAB at active-gs, an alias for this container.
 - Simulator faults are injected through the sim command bus bridge (TCP 12020).
 
-The expected field layouts follow the Pi bench definitions in ../../README.md.
+The expected field layouts follow ../../README.md: ICD RevB sections 5.2 to 5.4,
+with the D7 command counter that the PayOBC echoes in each response.
 The runner also checks the simulator log for the unchanged command bytes.
 """
 
@@ -82,15 +83,23 @@ def cfs_command(mid, cc, payload=b""):
     return bytes(pkt)
 
 
+def command_counter(seq):
+    """Counter for the command with this sequence count. It differs from the sequence
+    count, so a response that echoes the wrong field or the wrong command fails."""
+    return 0x0A00 + seq
+
+
 def payobc_command(seq, argument, opcode=0x20):
-    """Pi command on APID 0x010, with five data bytes."""
-    return struct.pack(">HHHBI", 0x1010, 0xC000 | seq, 4, opcode, argument)
+    """Pi command on APID 0x010: opcode, command counter, argument (seven data bytes)."""
+    return struct.pack(">HHHBHI", 0x1010, 0xC000 | seq, 6, opcode, command_counter(seq), argument)
 
 
-def is_response(wrapper, opcode=0x20, status=0):
+def is_response(wrapper, seq, opcode=0x20, status=0):
+    """APID 0x012 response to the command with this sequence count: opcode, echoed counter, status."""
     packet = wrapper[WRAPPER_HEADER_LEN:]
-    return (len(packet) == 8 and packet[:2] == b"\x00\x12"
-            and packet[2] & 0xC0 == 0xC0 and packet[4:] == bytes([0, 1, opcode, status]))
+    return (len(packet) == 10 and packet[:2] == b"\x00\x12"
+            and packet[2] & 0xC0 == 0xC0 and packet[4:6] == b"\x00\x03"
+            and packet[6:] == struct.pack(">BHB", opcode, command_counter(seq), status))
 
 
 def heartbeat(wrapper):
@@ -241,20 +250,20 @@ def main():
     next_beat = link.next_heartbeat()
     check(beat is not None and next_beat is not None and next_beat[0] > beat[0], "heartbeat MET advances")
     pkts = link.exchange(0, 1)
-    check(len(pkts) == 1 and is_response(pkts[0]), "experiment 1 replies with opcode 0x20 and ACK")
+    check(len(pkts) == 1 and is_response(pkts[0], 0), "experiment 1 replies with opcode 0x20, its counter and ACK")
 
     log("== 2. Command argument changes the experiment and the mission clock")
     pkts = link.exchange(1, 2)
-    check(len(pkts) == 1 and is_response(pkts[0]), "experiment 2 ACK")
+    check(len(pkts) == 1 and is_response(pkts[0], 1), "experiment 2 ACK")
     beat = link.next_heartbeat()
     check(beat is not None and beat[1:3] == (1, 2), f"heartbeat reports experiment 2 running ({beat})")
     pkts = link.exchange(2, 0x01234567, opcode=0x03)
-    check(len(pkts) == 1 and is_response(pkts[0], 0x03), "time sync ACK")
+    check(len(pkts) == 1 and is_response(pkts[0], 2, 0x03), "time sync ACK")
     beat = link.next_heartbeat()
     check(beat is not None and 0x01234567 <= beat[0] <= 0x01234567 + 10000,
           f"heartbeat reflects all four time-sync argument bytes ({beat})")
     pkts = link.exchange(3, 0, opcode=0x7E)
-    check(len(pkts) == 1 and is_response(pkts[0], 0x7E, status=1), "unknown opcode replies with NACK")
+    check(len(pkts) == 1 and is_response(pkts[0], 3, 0x7E, status=1), "unknown opcode replies with NACK")
 
     log("== 3. Corrupt CRC is dropped and counted; next frame succeeds without restart")
     before = link.hk()
@@ -265,17 +274,17 @@ def main():
     check(after["dev_err"] == before["dev_err"] + 1,
           f"PAYLOAD_IF DeviceErrorCount +1 for the bad CRC ({before['dev_err']} -> {after['dev_err']})")
     pkts = link.exchange(5, 4)
-    check(len(pkts) == 1 and is_response(pkts[0]), "next valid response passes")
+    check(len(pkts) == 1 and is_response(pkts[0], 5), "next valid response passes")
 
     log("== 4. Frame split across UART writes is reassembled")
     link.sim("SPLIT=9")
     pkts = link.exchange(6, 5)
-    check(len(pkts) == 1 and is_response(pkts[0]), "split response intact")
+    check(len(pkts) == 1 and is_response(pkts[0], 6), "split response intact")
 
     log("== 5. Two frames back-to-back in one UART write are both published")
     link.sim("DOUBLE")
     pkts = link.exchange(7, 6, count=2)
-    check(len(pkts) == 2 and all(is_response(p) for p in pkts)
+    check(len(pkts) == 2 and all(is_response(p, 7) for p in pkts)
           and sequence(pkts[1]) == (sequence(pkts[0]) + 1) & 0x3FFF,
           "both ACKs published with consecutive sequence counts")
 
@@ -297,14 +306,14 @@ def main():
     check(after["cmd_err"] == before["cmd_err"] + 1,
           f"PAYLOAD_IF CommandErrorCount +1 for the disallowed APID ({before['cmd_err']} -> {after['cmd_err']})")
     pkts = link.exchange(10, 9)
-    check(len(pkts) == 1 and is_response(pkts[0]), "link recovers")
+    check(len(pkts) == 1 and is_response(pkts[0], 10), "link recovers")
 
     log("== 8. Old type-0 message ID 0x0010 is not forwarded (ICD RevB D6)")
     link.drain()
     link.uplink(bytes([0x00, 0x10]) + payobc_command(11, 10)[2:])
     check(link.collect(PAYOBC_WRAPPER_MID, 3, inner_mid=PAYOBC_CMD_RESPONSE) == [], "no PayOBC response to MID 0x0010")
     pkts = link.exchange(12, 11)
-    check(len(pkts) == 1 and is_response(pkts[0]), "correct command MID remains functional")
+    check(len(pkts) == 1 and is_response(pkts[0], 12), "correct command MID remains functional")
 
     log("== 9. Simulator reset to a known seed")
     link.sim("RESET=0x100")
@@ -312,7 +321,7 @@ def main():
     beat = link.next_heartbeat(inner_sequences=range(0x100, 0x110))
     check(beat is not None and beat[1:3] == (0, 0), f"reset returns the heartbeat to idle ({beat})")
     pkts = link.exchange(13, 12)
-    check(len(pkts) == 1 and is_response(pkts[0]) and 0x100 <= sequence(pkts[0]) < 0x110,
+    check(len(pkts) == 1 and is_response(pkts[0], 13) and 0x100 <= sequence(pkts[0]) < 0x110,
           "response sequence is near the reset seed while heartbeats share the sequence")
 
     log("== 10. PAYLOAD_IF disable and re-enable restores communication")
@@ -321,7 +330,7 @@ def main():
     link.uplink(cfs_command(PAYLOAD_IF_CMD_MID, PAYLOAD_IF_ENABLE_CC))
     time.sleep(1)
     pkts = link.exchange(14, 13)
-    check(len(pkts) == 1 and is_response(pkts[0]), "ACK after disable/enable")
+    check(len(pkts) == 1 and is_response(pkts[0], 14), "ACK after disable/enable")
 
     log("== 11. Ground forward command and BusOBC-timestamped wrapper (contract: payload ground interface)")
     before = link.hk()
@@ -333,7 +342,7 @@ def main():
     if check(len(wrapped) == 1, "reply published once inside the 0x0862 wrapper"):
         w = wrapped[0]
         log(f"      wrapper {hexs(w[:16])} | {hexs(w[16:])}")
-        check(is_response(w), "wrapper carries the Pi ACK after a 16-byte telemetry header")
+        check(is_response(w, 15), "wrapper carries the Pi ACK, with its counter, after a 16-byte telemetry header")
         check(struct.unpack(">I", w[6:10])[0] > 0, f"wrapper stamped with BusOBC time ({struct.unpack('>I', w[6:10])[0]} s)")
     link.drain()
     link.uplink(cfs_command(PAYLOAD_IF_CMD_MID, PAYLOAD_IF_FORWARD_CC, bytes([0x00, 0x11]) + inner[2:]))
