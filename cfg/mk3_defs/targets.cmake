@@ -1,6 +1,6 @@
 # NanoCom SDR MK3 ARM builds. MK3_PROFILE picks what is built:
 #   base  cFS with ci_lab and to_lab
-#   star  every STAR hardware module compiled and packaged, none auto-started
+#   star  every STAR hardware module compiled and packaged, none auto-started (DCE included)
 #   link  ci_lab, to_lab, MGR and payload_if started on the busOBC bench
 #   watchdog  link apps plus the progress probe for a supervised reset test
 # MK3_TOOLCHAIN picks the compiler: mk3-arm (GomSpace SDK or local Yocto tree, the default)
@@ -47,6 +47,7 @@ if(MK3_PROFILE STREQUAL "star")
     payload_if/fsw/cfs
     raspberry_pi/fsw/cfs
     mgr/fsw/cfs
+    dce/fsw/cfs
   )
 
   # Thermal control consumes EPS/TMP100 message definitions; these headers
@@ -64,6 +65,7 @@ if(MK3_PROFILE STREQUAL "star")
     # For the TO_LAB subscription table (tables/to_lab_sub.c)
     "${CMAKE_CURRENT_LIST_DIR}/../../components/thermal_control/fsw/cfs/platform_inc"
     "${CMAKE_CURRENT_LIST_DIR}/../../components/payload_if/fsw/cfs/platform_inc"
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/dce/fsw/cfs/platform_inc"
   )
 elseif(MK3_PROFILE MATCHES "^(link|watchdog)$")
   # Both profiles start MGR and payload_if. Only watchdog starts the progress probe.

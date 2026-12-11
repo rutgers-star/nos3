@@ -127,6 +127,7 @@ list(APPEND MISSION_GLOBAL_APPLIST
         thermal_control/fsw/cfs
         raspberry_pi/fsw/cfs
         payload_if/fsw/cfs
+        dce/fsw/cfs
 )
 
 # Create Application Platform Include List
