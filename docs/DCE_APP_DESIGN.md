@@ -36,7 +36,7 @@ The control loop is closed physically only on the 3DOF rig, where the 3DOF Pi dr
 | payOBC forwarder | PiDaemon (separate repo, separate PR) | yes | Receives the 3DOF Pi's UDP samples and sends them on the payload link. |
 | OpenC3 targets | `components/{dce,att_ctrl}/gsw/` | yes | Commands and telemetry for operators. |
 
-CMake builds the real protocol when `components/dce/fsw/dce-protocol/CMakeLists.txt` exists and the stand-in otherwise, and prints which one it chose. Housekeeping reports which one is in the build (`ProtoAvailable`). `.gitmodules` marks the private submodule `update = none`, so `git submodule update --init --recursive` and public CI skip it. People with access fetch it with `git submodule update --init --checkout components/dce/fsw/dce-protocol`. Coverage upload must exclude that path. The private repo runs its own CI for its tests.
+CMake builds the real protocol when `components/dce/fsw/dce-protocol/CMakeLists.txt` exists and the stand-in otherwise, and prints which one it chose. Housekeeping reports which one is in the build (`ProtoAvailable`). `.gitmodules` marks the private submodule `update = none`, so `git submodule update --init --recursive` and public CI skip it. People with access fetch it with `git submodule update --init --checkout components/dce/fsw/dce-protocol`; git needs GitHub credentials for that HTTPS URL (for example after `gh auth setup-git`). Public CI's token cannot read the private repository, so coverage never includes it. The private repo runs its own CI for its tests.
 
 ## DCE app
 
