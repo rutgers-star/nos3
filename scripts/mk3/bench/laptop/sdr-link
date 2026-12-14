@@ -14,7 +14,8 @@ every --hk-period seconds and cFE every --cfe-period seconds, so that OpenC3 sho
 It also watches the link, because the flight software can't: RS-422 has no acknowledgment, so
 payload_if counts a command as good once it is written to the port, whether or not the Pi is
 there. Every second this sends OpenC3 a GROUND LINK_MONITOR packet: the link state, and how many
-commands to the Pi got no reply. This is ground detection, computed on the laptop.
+commands to the Pi got no reply. A reply answers the command with the same opcode and command
+counter (ICD RevB D7). This is ground detection, computed on the laptop.
 """
 import argparse
 import glob
@@ -76,9 +77,9 @@ class LinkMonitor:
         self.last_fault = "%s %s" % (time.strftime("%H:%M:%S"), text)
         print("%s FAULT %s" % (time.strftime("%H:%M:%S"), text), flush=True)
 
-    def command_sent(self, opcode):
+    def command_sent(self, opcode, counter):
         self.commands += 1
-        self.pending.append((opcode, time.time()))
+        self.pending.append((opcode, counter, time.time()))
 
     def packet_from_pi(self, apid, data):
         now = time.time()
@@ -89,17 +90,22 @@ class LinkMonitor:
         self.pi_packets += 1
         if apid == 0x012 and data:
             self.replies += 1
-            for entry in self.pending:
-                if entry[0] == data[0]:
-                    self.pending.remove(entry)
-                    break
+            # A reply without the counter matches no command, so its command shows as unanswered
+            if len(data) >= 4:
+                answered = (data[0], struct.unpack(">H", data[1:3])[0])
+                for entry in self.pending:
+                    if entry[:2] == answered:
+                        self.pending.remove(entry)
+                        break
 
     def tick(self):
         now = time.time()
-        for opcode, sent in [entry for entry in self.pending if now - entry[1] > REPLY_TIMEOUT]:
-            self.pending.remove((opcode, sent))
+        for entry in [entry for entry in self.pending if now - entry[2] > REPLY_TIMEOUT]:
+            self.pending.remove(entry)
             self.unanswered += 1
-            self.fault("No reply to %s (opcode 0x%02X) within %.0f s" % (OPCODES.get(opcode, "command"), opcode, REPLY_TIMEOUT))
+            opcode, counter = entry[:2]
+            self.fault("No reply to %s (opcode 0x%02X, counter %d) within %.0f s"
+                       % (OPCODES.get(opcode, "command"), opcode, counter, REPLY_TIMEOUT))
         if self.last_pi is None:
             return
         age = now - self.last_pi
@@ -204,10 +210,11 @@ def describe_command(pkt):
     if mid == 0x1850 and cc == 6 and len(pkt) >= 14 and struct.unpack(">H", pkt[8:10])[0] & 0x07FF != 0x010:
         apid = struct.unpack(">H", pkt[8:10])[0] & 0x07FF
         return "to Pi: %s (APID 0x%03X), %d data bytes" % (ROUTES_TO_PI.get(apid, "not allowed"), apid, len(pkt) - 14)
-    if mid == 0x1850 and cc == 6 and len(pkt) >= 15:
-        opcode = pkt[14]
-        arg = struct.unpack(">I", pkt[15:19])[0] if len(pkt) >= 19 else 0
-        return "to Pi: %s (opcode 0x%02X) argument %d" % (OPCODES.get(opcode, "unknown"), opcode, arg)
+    if mid == 0x1850 and cc == 6 and len(pkt) >= 21:
+        opcode, counter, arg = struct.unpack(">BHI", pkt[14:21])
+        return "to Pi: %s (opcode 0x%02X) counter %d argument %d" % (OPCODES.get(opcode, "unknown"), opcode, counter, arg)
+    if mid == 0x1850 and cc == 6 and len(pkt) >= 14:
+        return "to Pi: command with %d data bytes, not the 7 of ICD RevB 5.2" % (len(pkt) - 14)
     return "to cFS: MID 0x%04X code %d" % (mid, cc)
 
 
@@ -222,16 +229,19 @@ def describe_telemetry(pkt):
         if apid == 0x011 and len(data) >= 18:
             met, state, experiment, temp, storage = struct.unpack(">QBBfI", data[:18])
             return "from Pi: heartbeat MET %d ms, %s, experiment %d" % (met, OP_STATES.get(state, hex(state)), experiment)
-        if apid == 0x012 and len(data) >= 2:
-            return "from Pi: %s to %s (opcode 0x%02X)" % ("ACK" if data[1] == 0 else "NACK",
-                                                          OPCODES.get(data[0], "unknown"), data[0])
-        if apid == 0x021 and data:
-            return "from Pi: attitude request, %s" % ADCS_REQUESTS.get(data[0], hex(data[0]))
+        if apid == 0x012 and len(data) >= 4:
+            opcode, counter, status = struct.unpack(">BHB", data[:4])
+            return "from Pi: %s to %s (opcode 0x%02X) counter %d" % ("ACK" if status == 0 else "NACK",
+                                                                     OPCODES.get(opcode, "unknown"), opcode, counter)
+        if apid == 0x021 and len(data) >= 3:
+            return "from Pi: attitude request %d, %s" % (struct.unpack(">H", data[1:3])[0],
+                                                          ADCS_REQUESTS.get(data[0], hex(data[0])))
         if apid in BULK_TO_GROUND and len(data) >= 12:
             transfer, chunk, total = struct.unpack(">III", data[:12])
             return "from Pi: %s, transfer %d, chunk %d of %d" % (BULK_TO_GROUND[apid], transfer, chunk + 1, total)
-        if apid == 0x035 and len(data) >= 5:
-            return "from Pi: %s to transfer %d" % ("ACK" if data[4] == 0 else "NACK", struct.unpack(">I", data[:4])[0])
+        if apid == 0x035 and len(data) >= 9:
+            transfer, status, received = struct.unpack(">IBI", data[:9])
+            return "from Pi: %s to transfer %d, %d chunk(s) received" % ("ACK" if status == 0 else "NACK", transfer, received)
         return "from Pi: APID 0x%03X, %d data bytes" % (apid, len(data))
     if mid == EVENT_MID and len(pkt) > TLM_HDR_LEN + 32:
         app = pkt[TLM_HDR_LEN:TLM_HDR_LEN + 20].split(b"\0")[0].decode(errors="replace")
@@ -242,8 +252,9 @@ def describe_telemetry(pkt):
 
 
 def expects_reply(pkt):
-    """True for a well-formed forwarded command on the Pi's command APID: it gets one reply."""
-    if struct.unpack(">H", pkt[:2])[0] != 0x1850 or pkt[6] & 0x7F != 6 or len(pkt) < 15:
+    """True for a well-formed forwarded command on the Pi's command APID, with the opcode, command
+    counter and argument of ICD RevB 5.2: it gets one reply."""
+    if struct.unpack(">H", pkt[:2])[0] != 0x1850 or pkt[6] & 0x7F != 6 or len(pkt) != 21:
         return False
     inner = pkt[8:]
     return struct.unpack(">H", inner[:2])[0] & 0x07FF == 0x010 and complete_packet(inner)
@@ -336,7 +347,7 @@ def main():
                 os.write(fd, b"TC " + pkt.hex().encode() + b"\n")
                 print("%s CMD %s" % (time.strftime("%H:%M:%S"), describe_command(pkt)), flush=True)
                 if expects_reply(pkt):
-                    monitor.command_sent(pkt[14])
+                    monitor.command_sent(pkt[14], struct.unpack(">H", pkt[15:17])[0])
                 elif pkt[:2] == b"\x18\x50" and pkt[6] & 0x7F == 1:
                     monitor.reset()
             else:

@@ -15,7 +15,8 @@
 **
 ** Consumes the BusOBC-to-PayOBC UART byte stream, decodes payload-link frames
 ** with the shared library, validates the CCSDS packet inside each frame, and
-** answers payload commands (APID 0x010) with ACK/NACK (APID 0x012) and
+** answers payload commands (APID 0x010) with ACK/NACK (APID 0x012), echoing
+** each command's counter (ICD RevB D7), and
 ** sends a heartbeat (APID 0x011) each simulated second. Bytes are queued and
 ** leave through drain(), which models a UART that accepts a limited number of
 ** bytes per write.

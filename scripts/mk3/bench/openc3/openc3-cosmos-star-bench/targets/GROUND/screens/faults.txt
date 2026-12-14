@@ -41,7 +41,7 @@ HORIZONTAL 10
   VERTICALBOX "Take the link down"
     BUTTON "Close RS-422 port" "api.cmd('BUSOBC PAYLOAD_IF_DISABLE')"
     BUTTON "Open RS-422 port" "api.cmd('BUSOBC PAYLOAD_IF_ENABLE')"
-    BUTTON "Command the Pi: expect no reply" "api.cmd('PAYOBC TIME_SYNC_PING with MET_MS 1000000')"
+    BUTTON "Command the Pi: expect no reply" "localStorage.payobcCommandCounter = (Number(localStorage.payobcCommandCounter || 0) + 1) % 65536;; api.cmd('PAYOBC TIME_SYNC_PING with COMMAND_COUNTER ' + localStorage.payobcCommandCounter + ', MET_MS 1000000')"
   END
 END
 

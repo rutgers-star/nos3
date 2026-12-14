@@ -95,7 +95,7 @@ DRIVER_STATUS=$?
 SIM_LOG="$LOG_DIR/$PREFIX-sim.log"
 $DCALL logs $PREFIX-sim > "$SIM_LOG" 2>&1
 SIM_STATUS=0
-for packet in 1010C00000042000000001 1010C00100042000000002 1010C00F0004200000000E; do
+for packet in 1010C0000006200A0000000001 1010C0010006200A0100000002 1010C00F0006200A0F0000000E; do
     if grep -q "accepted command packet $packet" "$SIM_LOG"; then
         echo "PASS  simulator received unchanged command packet $packet"
     else

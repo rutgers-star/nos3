@@ -96,6 +96,7 @@ TELEMETRY PAYLOAD_IF PAYOBC_CMD_RESPONSE BIG_ENDIAN "PayOBC command response (AP
   APPEND_ITEM    PAYOBC_LENGTH        16 UINT         "PayOBC packet data length"
   APPEND_ITEM    OPCODE                8 UINT         "Opcode of the command being answered"
     FORMAT_STRING "0x%02X"
+  APPEND_ITEM    COMMAND_COUNTER      16 UINT         "Counter of the command being answered"
   APPEND_ITEM    STATUS                8 UINT         "Command result"
     STATE ACK  0
     STATE NACK 1

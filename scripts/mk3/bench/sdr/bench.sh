@@ -24,7 +24,8 @@ cFS package: $STAR_PKG
   hk              ask payload_if for one housekeeping packet and print it
   mgr_hk          ask MGR for one housekeeping packet and print it
   pingpi [MET]    send the Pi a time sync ping (MET in ms, default 42), show the replies
-  picmd OP [ARG]  send the Pi any command: opcode in hex, 32-bit argument (default 0)
+  picmd OP [ARG]  send the Pi any command: opcode in hex, 32-bit argument (default 0),
+                  and the next command counter, which the Pi echoes in its reply
   events [N]      last N cFS event messages (default 10)
 EOF
 }
@@ -137,11 +138,14 @@ picmd() {
         return 2
     fi
     _need_mon || return 1
-    # CCSDS telecommand to APID 0x010 with 5 data bytes: opcode, then a 32-bit argument
+    # CCSDS telecommand to APID 0x010 with no secondary header (ICD RevB D6) and 7 data bytes:
+    # opcode, command counter, 32-bit argument (ICD RevB D7). The counter goes up by one for
+    # every picmd in this shell.
+    PICMD_COUNTER=$(((${PICMD_COUNTER:-0} + 1) % 65536))
     local hex
-    hex=$(printf '1810C0000004%02X%08X' "0x$1" "${2:-0}") || return 2
+    hex=$(printf '1010C0000006%02X%04X%08X' "0x$1" "$PICMD_COUNTER" "${2:-0}") || return 2
     "$SBTOOL" cmd 0x1850 6 "$hex" > /dev/null
-    echo "sent $hex"
+    echo "sent $hex (command counter $PICMD_COUNTER)"
     sleep 2
     tail -n 4 "$TLM_LOG"
 }

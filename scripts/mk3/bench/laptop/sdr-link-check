@@ -33,11 +33,19 @@ if t('PAYOBC HEARTBEAT MET_MS') is None:
 api('cmd', 'BUSOBC PAYLOAD_IF_RESET_COUNTERS'); time.sleep(3)
 replies = lambda: api('get_tlm_cnts', [['PAYOBC', 'CMD_RESPONSE']])[0]
 c0 = replies()
+# Each Pi command gets its own counter (ICD RevB D7). The two bytes differ, so a reply that swaps
+# them, or echoes another command's counter, fails the check.
+command_counter = 0x7A00
+def with_counter(cmd):
+    global command_counter
+    command_counter = (command_counter + 1) % 65536
+    return '%s%s COMMAND_COUNTER %d' % (cmd, ',' if ' with ' in cmd else ' with', command_counter)
 def send(cmd, wait=2.5):
     global c0
-    api('cmd', cmd); time.sleep(wait)
+    api('cmd', with_counter(cmd)); time.sleep(wait)
     c = replies()
     expect('  a reply arrived for: ' + cmd, c, c0 + 1); c0 = c
+    expect('  it echoes command counter %d' % command_counter, t('PAYOBC CMD_RESPONSE COMMAND_COUNTER'), command_counter)
 m0 = t('PAYOBC HEARTBEAT MET_MS'); n0 = t('PAYOBC HEARTBEAT RECEIVED_COUNT'); s0 = t('PAYOBC HEARTBEAT SEQUENCE_COUNT'); time.sleep(3)
 expect('heartbeat MET advances', t('PAYOBC HEARTBEAT MET_MS') - m0, lambda d: 2000 <= d <= 4000)
 expect('heartbeats keep arriving', t('PAYOBC HEARTBEAT RECEIVED_COUNT') - n0, lambda d: 2 <= d <= 4)
@@ -72,6 +80,7 @@ def upload(cmd, tid):
     expect(f'  {cmd} answered', api('get_tlm_cnts', [['PAYOBC', 'BULK_RESPONSE']])[0] - n, 1)
     expect('  answer carries the transfer ID', t('PAYOBC BULK_RESPONSE TRANSFER_ID'), tid)
     expect('  answer is ACK', t('PAYOBC BULK_RESPONSE STATUS'), 'ACK')
+    expect('  answer counts the one chunk sent', t('PAYOBC BULK_RESPONSE CHUNKS_RECEIVED'), 1)
 upload('SEND_EXPERIMENT_TABLE', 4242)
 upload('SEND_CONTROL_ALGORITHM', 4343)
 for c in ('ADCS_TELEMETRY', 'ADCS_RESPONSE', 'BULK_ACK'):
@@ -81,6 +90,10 @@ for c in ('ADCS_TELEMETRY', 'ADCS_RESPONSE', 'BULK_ACK'):
 time.sleep(12)
 for p in ('ADCS_REQUEST_DCE', 'ADCS_TARGET_ORIENTATION', 'BULK_CALCULATION', 'BULK_FORCE_TORQUE', 'BULK_VIDEO'):
     expect(f'{p} has been received', api('get_tlm_cnts', [['PAYOBC', p]])[0], lambda n: n > 0)
+# The stand-in asks for quaternion (0, 0, 0, 1) for 5000 ms. Fields after the request counter
+# read wrong if the layout is off by its two bytes.
+expect('orientation request QUAT_4 decodes', t('PAYOBC ADCS_TARGET_ORIENTATION QUAT_4'), 1.0)
+expect('orientation request DURATION_MS decodes', t('PAYOBC ADCS_TARGET_ORIENTATION DURATION_MS'), 5000)
 
 # ---- Real busOBC housekeeping
 for c in ('ES', 'EVS', 'SB', 'TBL', 'TIME'):
@@ -132,7 +145,7 @@ expect('port closed', counter('LINK_ENABLED'), 'DISABLED')
 h0 = api('get_tlm_cnts', [['PAYOBC', 'HEARTBEAT']])[0]; time.sleep(3)
 expect('heartbeats stopped', api('get_tlm_cnts', [['PAYOBC', 'HEARTBEAT']])[0] - h0, 0)
 expect('link monitor noticed', t('GROUND LINK_MONITOR LINK_STATE'), lambda v: v in ('STALE', 'LOST'))
-e0 = counter('CMD_ERR_COUNT'); api('cmd', 'PAYOBC TIME_SYNC_PING with MET_MS 1000000'); time.sleep(5)
+e0 = counter('CMD_ERR_COUNT'); api('cmd', with_counter('PAYOBC TIME_SYNC_PING with MET_MS 1000000')); time.sleep(5)
 expect('a command with the port closed moved CMD_ERR_COUNT', counter('CMD_ERR_COUNT') - e0, 1)
 expect('and counts as unanswered', t('GROUND LINK_MONITOR UNANSWERED') - u0, 1)
 time.sleep(6)

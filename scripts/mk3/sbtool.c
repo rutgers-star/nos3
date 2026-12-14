@@ -160,7 +160,8 @@ static const char *opcode_name(uint8_t opcode)
 
 /*
 ** Decode one PayOBC CCSDS packet (as carried in MID 0x0862), using the data
-** layouts the PayOBC software sends (PiDaemon payload_app, ICD RevB section 5).
+** layouts the PayOBC software sends (PiDaemon, ICD RevB section 5 with the D7
+** command and request counters).
 */
 static void print_payobc(const uint8_t *p, size_t len)
 {
@@ -183,26 +184,27 @@ static void print_payobc(const uint8_t *p, size_t len)
             break;
 
         case 0x012:
-            if (data_len >= 2)
+            if (data_len >= 4)
             {
-                printf("COMMAND RESPONSE to 0x%02X (%s): %s", d[0], opcode_name(d[0]),
-                       d[1] == 0 ? "ACK" : (d[1] == 1 ? "NACK" : "status?"));
+                printf("COMMAND RESPONSE to 0x%02X (%s) counter %u: %s", d[0], opcode_name(d[0]), (d[1] << 8) | d[2],
+                       d[3] == 0 ? "ACK" : (d[3] == 1 ? "NACK" : "status?"));
                 return;
             }
             break;
 
         case 0x021:
-            if (data_len >= 1 && (d[0] == 0xA0 || d[0] == 0xA1))
+            /* 35 bytes for every request type; the target fields are zero for 0xA0 and 0xA1 */
+            if (data_len >= 35 && (d[0] == 0xA0 || d[0] == 0xA1))
             {
-                printf("ADCS REQUEST: %s DCE authority", d[0] == 0xA0 ? "request" : "relinquish");
+                printf("ADCS REQUEST %u: %s DCE authority", (d[1] << 8) | d[2], d[0] == 0xA0 ? "request" : "relinquish");
                 return;
             }
-            if (data_len >= 33)
+            if (data_len >= 35)
             {
-                printf("ADCS REQUEST: %s q=[%.3f %.3f %.3f %.3f] rates=[%.3f %.3f %.3f] for %u ms",
+                printf("ADCS REQUEST %u: %s q=[%.3f %.3f %.3f %.3f] rates=[%.3f %.3f %.3f] for %u ms", (d[1] << 8) | d[2],
                        d[0] == 0x01 ? "target orientation" : (d[0] == 0x02 ? "target spin rate" : "type?"),
-                       be_float(d + 1), be_float(d + 5), be_float(d + 9), be_float(d + 13), be_float(d + 17),
-                       be_float(d + 21), be_float(d + 25), be32(d + 29));
+                       be_float(d + 3), be_float(d + 7), be_float(d + 11), be_float(d + 15), be_float(d + 19),
+                       be_float(d + 23), be_float(d + 27), be32(d + 31));
                 return;
             }
             break;
@@ -220,10 +222,10 @@ static void print_payobc(const uint8_t *p, size_t len)
             break;
 
         case 0x035:
-            if (data_len >= 5)
+            if (data_len >= 9)
             {
-                printf("BULK RESPONSE transfer %u: %s, %zu missing chunk(s)", be32(d), d[4] == 0 ? "ACK" : "NACK",
-                       (data_len - 5) / 4);
+                printf("BULK RESPONSE transfer %u: %s, %u chunk(s) received, %zu missing", be32(d),
+                       d[4] == 0 ? "ACK" : "NACK", be32(d + 5), (data_len - 9) / 4);
                 return;
             }
             break;
