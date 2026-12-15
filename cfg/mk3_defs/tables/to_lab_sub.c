@@ -25,6 +25,9 @@
 #if __has_include("mgr_msgids.h")
 #include "mgr_msgids.h"
 #endif
+#if __has_include("dce_msgids.h")
+#include "dce_msgids.h"
+#endif
 
 TO_LAB_Subs_t TO_LAB_Subs = {
     .Subs = {
@@ -65,6 +68,10 @@ TO_LAB_Subs_t TO_LAB_Subs = {
 #endif
 #ifdef MGR_MODE_CFG_TLM_MID
         {CFE_SB_MSGID_WRAP_VALUE(MGR_MODE_CFG_TLM_MID), {0, 0}, 4},
+#endif
+#ifdef DCE_HK_TLM_MID
+        {CFE_SB_MSGID_WRAP_VALUE(DCE_HK_TLM_MID), {0, 0}, 4},
+        {CFE_SB_MSGID_WRAP_VALUE(DCE_WHEEL_TLM_MID), {0, 0}, 32}, /* every link cycle, 20 Hz by default */
 #endif
     }};
 

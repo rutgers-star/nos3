@@ -1,0 +1,238 @@
+TELEMETRY DCE DCE_HK_TLM <%= CosmosCfsConfig::PROCESSOR_ENDIAN %> "DCE_Hk_tlm_t"
+  APPEND_ID_ITEM CCSDS_STREAMID       16 UINT 0x0863  "CCSDS Packet Identification" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SEQUENCE       16 UINT         "CCSDS Packet Sequence Control" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_LENGTH         16 UINT         "CCSDS Packet Data Length" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SECONDS        32 UINT         "CCSDS Telemetry Secondary Header (seconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SUBSECS        16 UINT         "CCSDS Telemetry Secondary Header (subseconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SPARE          32 UINT         ""
+  APPEND_ITEM    CMD_COUNT            8  UINT  "Command count"
+  APPEND_ITEM    CMD_ERR_COUNT        8  UINT  "Command error count"
+  APPEND_ITEM    ENABLED              8  UINT  "Link enabled"
+    STATE DISABLED 0
+    STATE ENABLED 1
+  APPEND_ITEM    SOURCE               8  UINT  "Command source"
+    STATE NONE 0
+    STATE GROUND 1
+    STATE CONTROLLER 2
+  APPEND_ITEM    GENERATION           8  UINT  "DCE generation from the table"
+  APPEND_ITEM    NUM_WHEELS           8  UINT  "Configured wheels"
+  APPEND_ITEM    SAFE_INHIBIT         8  UINT  "MGR reports Safe (or no mode yet); wheels held idle"
+    STATE NO 0
+    STATE YES 1 YELLOW
+    STATE UNKNOWN 2 YELLOW
+  APPEND_ITEM    PROTO_AVAILABLE      8  UINT  "Protocol layer built in"
+    STATE NO 0 RED
+    STATE YES 1
+  APPEND_ITEM    FAULT_LATCHED_1      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 1"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_2      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 2"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_3      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 3"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_4      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 4"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    LAST_REPLY_OK        8  UINT  "Last telemetry read succeeded"
+    STATE NO 0 YELLOW
+    STATE YES 1
+  APPEND_ITEM    DCE_ACCEPT_COUNT     8  UINT  "DCE command accept counter"
+  APPEND_ITEM    DCE_REJECT_COUNT     8  UINT  "DCE command reject counter"
+  APPEND_ITEM    DCE_LAST_REJECT      8  UINT  "DCE status of the last rejected command"
+  APPEND_ITEM    LINK_CYCLES          32 UINT  "Link cycles since ENABLE"
+  APPEND_ITEM    WRITES               32 UINT  "Requests written"
+  APPEND_ITEM    WRITE_ERRORS         32 UINT  "Short or failed writes"
+  APPEND_ITEM    ENCODE_ERRORS        32 UINT  "Requests that could not be encoded"
+  APPEND_ITEM    READS                32 UINT  "Telemetry reads requested"
+  APPEND_ITEM    REPLIES_OK           32 UINT  "Good replies"
+  APPEND_ITEM    REPLY_TIMEOUTS       32 UINT  "Reads with no complete reply in time"
+  APPEND_ITEM    BAD_CHECK            32 UINT  "Replies failing their check value"
+  APPEND_ITEM    BAD_FRAME            32 UINT  "Replies with bad framing"
+  APPEND_ITEM    UNEXPECTED_BYTES     32 UINT  "Bytes received with no read outstanding"
+  APPEND_ITEM    LAYOUT_BAD           32 UINT  "Replies with an unknown telemetry layout"
+  APPEND_ITEM    CTRL_REQUESTS        32 UINT  "Controller speed requests"
+  APPEND_ITEM    CTRL_REJECTS         32 UINT  "Controller speed requests rejected"
+  APPEND_ITEM    CTRL_SATURATIONS     32 UINT  "Controller speeds limited to MaxRpm"
+  APPEND_ITEM    CTRL_TIMEOUTS        32 UINT  "Controller timeouts (speeds held)"
+  APPEND_ITEM    FAULT_LATCHES        32 UINT  "Faults latched"
+
+TELEMETRY DCE DCE_WHEEL_TLM <%= CosmosCfsConfig::PROCESSOR_ENDIAN %> "DCE_Wheel_tlm_t"
+  APPEND_ID_ITEM CCSDS_STREAMID       16 UINT 0x0864  "CCSDS Packet Identification" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SEQUENCE       16 UINT         "CCSDS Packet Sequence Control" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_LENGTH         16 UINT         "CCSDS Packet Data Length" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SECONDS        32 UINT         "CCSDS Telemetry Secondary Header (seconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SUBSECS        16 UINT         "CCSDS Telemetry Secondary Header (subseconds)" BIG_ENDIAN
+  APPEND_ITEM    CCSDS_SPARE          32 UINT         ""
+  APPEND_ITEM    CYCLE                32 UINT  "Link cycle number"
+  APPEND_ITEM    OBC_MS               32 UINT  "busOBC monotonic time of the cycle"
+    UNITS milliseconds ms
+  APPEND_ITEM    DCE_TIME_US          32 UINT  "DCE time tag of the last good reply"
+    UNITS microseconds us
+  APPEND_ITEM    SOURCE               8  UINT  "Command source"
+    STATE NONE 0
+    STATE GROUND 1
+    STATE CONTROLLER 2
+  APPEND_ITEM    REPLY_OK             8  UINT  "This cycle read the DCE"
+    STATE NO 0 YELLOW
+    STATE YES 1
+  APPEND_ITEM    SETPT_1              8  UINT  "App setpoint kind, wheel 1"
+    STATE IDLE 0
+    STATE SPEED 1
+    STATE TORQUE 2
+  APPEND_ITEM    SETPT_2              8  UINT  "App setpoint kind, wheel 2"
+    STATE IDLE 0
+    STATE SPEED 1
+    STATE TORQUE 2
+  APPEND_ITEM    SETPT_3              8  UINT  "App setpoint kind, wheel 3"
+    STATE IDLE 0
+    STATE SPEED 1
+    STATE TORQUE 2
+  APPEND_ITEM    SETPT_4              8  UINT  "App setpoint kind, wheel 4"
+    STATE IDLE 0
+    STATE SPEED 1
+    STATE TORQUE 2
+  APPEND_ITEM    OP_MODE_1            8  UINT  "DCE operating mode, wheel 1"
+    STATE IDLE 0
+    STATE INTERNAL 1
+    STATE EXTERNAL 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    OP_MODE_2            8  UINT  "DCE operating mode, wheel 2"
+    STATE IDLE 0
+    STATE INTERNAL 1
+    STATE EXTERNAL 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    OP_MODE_3            8  UINT  "DCE operating mode, wheel 3"
+    STATE IDLE 0
+    STATE INTERNAL 1
+    STATE EXTERNAL 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    OP_MODE_4            8  UINT  "DCE operating mode, wheel 4"
+    STATE IDLE 0
+    STATE INTERNAL 1
+    STATE EXTERNAL 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    CTRL_MODE_1          8  UINT  "DCE control mode, wheel 1"
+    STATE TORQUE 0
+    STATE SPEED 1
+    STATE PWM 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    CTRL_MODE_2          8  UINT  "DCE control mode, wheel 2"
+    STATE TORQUE 0
+    STATE SPEED 1
+    STATE PWM 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    CTRL_MODE_3          8  UINT  "DCE control mode, wheel 3"
+    STATE TORQUE 0
+    STATE SPEED 1
+    STATE PWM 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    CTRL_MODE_4          8  UINT  "DCE control mode, wheel 4"
+    STATE TORQUE 0
+    STATE SPEED 1
+    STATE PWM 2
+    STATE UNKNOWN 255 YELLOW
+  APPEND_ITEM    MOTOR_FAULT_1        8  UINT  "DCE reports a motor fault, wheel 1"
+    STATE OK 0
+    STATE FAULT 1 RED
+  APPEND_ITEM    MOTOR_FAULT_2        8  UINT  "DCE reports a motor fault, wheel 2"
+    STATE OK 0
+    STATE FAULT 1 RED
+  APPEND_ITEM    MOTOR_FAULT_3        8  UINT  "DCE reports a motor fault, wheel 3"
+    STATE OK 0
+    STATE FAULT 1 RED
+  APPEND_ITEM    MOTOR_FAULT_4        8  UINT  "DCE reports a motor fault, wheel 4"
+    STATE OK 0
+    STATE FAULT 1 RED
+  APPEND_ITEM    FAULT_LATCHED_1      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 1"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_2      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 2"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_3      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 3"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    FAULT_LATCHED_4      8  UINT  "Latched faults (1 overspeed, 2 motor, 4 link), wheel 4"
+    FORMAT_STRING "0x%02X"
+  APPEND_ITEM    MEAS_RPM_1           32 FLOAT "Measured speed, wheel 1"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MEAS_RPM_2           32 FLOAT "Measured speed, wheel 2"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MEAS_RPM_3           32 FLOAT "Measured speed, wheel 3"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MEAS_RPM_4           32 FLOAT "Measured speed, wheel 4"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    CMD_RPM_1            32 FLOAT "Ramped setpoint sent, wheel 1"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    CMD_RPM_2            32 FLOAT "Ramped setpoint sent, wheel 2"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    CMD_RPM_3            32 FLOAT "Ramped setpoint sent, wheel 3"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    CMD_RPM_4            32 FLOAT "Ramped setpoint sent, wheel 4"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    TARGET_RPM_1         32 FLOAT "Ramp target, wheel 1"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    TARGET_RPM_2         32 FLOAT "Ramp target, wheel 2"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    TARGET_RPM_3         32 FLOAT "Ramp target, wheel 3"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    TARGET_RPM_4         32 FLOAT "Ramp target, wheel 4"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    DCE_CMD_RPM_1        32 FLOAT "Speed command the DCE reports, wheel 1"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    DCE_CMD_RPM_2        32 FLOAT "Speed command the DCE reports, wheel 2"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    DCE_CMD_RPM_3        32 FLOAT "Speed command the DCE reports, wheel 3"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    DCE_CMD_RPM_4        32 FLOAT "Speed command the DCE reports, wheel 4"
+    UNITS RPM RPM
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    DCE_TORQUE_NM_1      32 FLOAT "Torque command the DCE reports, wheel 1"
+    UNITS newton-meters Nm
+    FORMAT_STRING "%.6f"
+  APPEND_ITEM    DCE_TORQUE_NM_2      32 FLOAT "Torque command the DCE reports, wheel 2"
+    UNITS newton-meters Nm
+    FORMAT_STRING "%.6f"
+  APPEND_ITEM    DCE_TORQUE_NM_3      32 FLOAT "Torque command the DCE reports, wheel 3"
+    UNITS newton-meters Nm
+    FORMAT_STRING "%.6f"
+  APPEND_ITEM    DCE_TORQUE_NM_4      32 FLOAT "Torque command the DCE reports, wheel 4"
+    UNITS newton-meters Nm
+    FORMAT_STRING "%.6f"
+  APPEND_ITEM    CURRENT_A_1          32 FLOAT "Motor current, wheel 1"
+    UNITS amperes A
+    FORMAT_STRING "%.3f"
+  APPEND_ITEM    CURRENT_A_2          32 FLOAT "Motor current, wheel 2"
+    UNITS amperes A
+    FORMAT_STRING "%.3f"
+  APPEND_ITEM    CURRENT_A_3          32 FLOAT "Motor current, wheel 3"
+    UNITS amperes A
+    FORMAT_STRING "%.3f"
+  APPEND_ITEM    CURRENT_A_4          32 FLOAT "Motor current, wheel 4"
+    UNITS amperes A
+    FORMAT_STRING "%.3f"
+  APPEND_ITEM    MOTOR_TEMP_C_1       32 FLOAT "Motor temperature, wheel 1"
+    UNITS celsius C
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MOTOR_TEMP_C_2       32 FLOAT "Motor temperature, wheel 2"
+    UNITS celsius C
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MOTOR_TEMP_C_3       32 FLOAT "Motor temperature, wheel 3"
+    UNITS celsius C
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MOTOR_TEMP_C_4       32 FLOAT "Motor temperature, wheel 4"
+    UNITS celsius C
+    FORMAT_STRING "%.1f"
+  APPEND_ITEM    MOTOR_BUS_V          32 FLOAT "Motor bus voltage"
+    UNITS volts V
+    FORMAT_STRING "%.2f"

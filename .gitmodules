@@ -165,3 +165,7 @@
 [submodule "components/payload_if/fsw/payload-apids"]
 	path = components/payload_if/fsw/payload-apids
 	url = https://github.com/rutgers-star/payload-apids.git
+[submodule "components/dce/fsw/dce-protocol"]
+	path = components/dce/fsw/dce-protocol
+	url = https://github.com/rutgers-star/dce-protocol.git
+	update = none
