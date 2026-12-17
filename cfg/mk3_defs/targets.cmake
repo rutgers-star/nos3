@@ -70,6 +70,9 @@ if(MK3_PROFILE STREQUAL "star")
 elseif(MK3_PROFILE MATCHES "^(link|watchdog)$")
   # Both profiles start MGR and payload_if. Only watchdog starts the progress probe.
   list(APPEND cpu1_APPLIST hwlib mgr/fsw/cfs payload_if/fsw/cfs mk3_progress/fsw/cfs)
+  if(MK3_PROFILE STREQUAL "link")
+    list(APPEND cpu1_APPLIST ds)
+  endif()
   set(cpu1_FILELIST)
   # payload_if includes MGR headers, and the TO_LAB table subscribes to MGR housekeeping.
   set(APPLICATION_PLATFORM_INC_LIST

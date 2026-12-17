@@ -32,3 +32,22 @@ In the Rev E candidate, MGR keeps J14 closed in Safe and Idle. `sdr-link-check` 
 The plugin, `bench.sh`, `sbtool`, and `sdr-link` use the ICD RevB packet layouts with the D7 counters: each command to the Pi carries a command counter that the Pi echoes in its reply, the Pi numbers its attitude requests, and bulk acknowledgements carry the chunks received. The Pi needs PiDaemon with the same layouts (rutgers-star/PiDaemon PR #1 or later). An older `daemond` reads the counter as part of the argument, so `sdr-link-check` reports experiment ID 0, and its replies carry no counter.
 
 Limits worth stating in a review: there is no radio in this path (J1 stands in for the ground link); the link monitor (`LINK_STATE`, `UNANSWERED`) runs on the laptop, because the flight software has no payload link watchdog yet; the Pi's payload application is a stand-in, so its temperature, storage, attitude requests and bulk data are placeholders or test patterns.
+
+## Check onboard MGR housekeeping storage
+
+After starting cFS from a writable `link` release under `/data`, run this from
+that release's `cpu1` directory:
+
+```sh
+../bin/sbtool cmd 0x18F9 0
+sleep 1
+wc -c cf/hk-*.ds
+../bin/sbtool cmd 0x18F9 0
+sleep 1
+wc -c cf/hk-*.ds
+```
+
+On a fresh release, the first request creates a DS file and the second grows
+it by one MGR housekeeping packet. DS starts with cFS and receives the
+published packets without SCH or a TO_LAB telemetry connection. EPS
+housekeeping is outside this profile.

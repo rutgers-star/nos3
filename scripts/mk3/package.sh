@@ -12,7 +12,8 @@ mk3_sbtool="$mk3_build/exe/bin/sbtool"
 case "$mk3_profile" in
     base) mk3_expected_modules=(ci_lab to_lab) ;;
     star) mk3_expected_modules=(ci_lab to_lab hwlib generic_eps tmp100 thermal_control payload_if raspberry_pi mgr) ;;
-    link|watchdog) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if mk3_progress) ;;
+    link) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if mk3_progress ds) ;;
+    watchdog) mk3_expected_modules=(ci_lab to_lab hwlib mgr payload_if mk3_progress) ;;
 esac
 # Debian's cross toolchain keeps the target C library outside a sysroot, and its other target
 # libraries (libsocketcan) under the multiarch directory
@@ -98,6 +99,13 @@ while read -r mk3_app mk3_entry; do
     }
 done < <(awk -F '[, ]+' '/^CFE_(APP|LIB)/ {print $2, $3}' "$mk3_cpu/cf/cfe_es_startup.scr")
 [[ -f "$mk3_cpu/cf/to_lab_sub.tbl" ]] || { echo "TO_LAB table absent" >&2; exit 2; }
+if [[ "$mk3_profile" == link ]]; then
+    for mk3_table in ds_filter_tbl.tbl ds_file_tbl.tbl; do
+        [[ -f "$mk3_cpu/cf/$mk3_table" ]] || {
+            echo "Expected link DS table absent: $mk3_table" >&2; exit 2;
+        }
+    done
+fi
 for mk3_app in "${mk3_expected_modules[@]}"; do
     [[ -f "$mk3_cpu/cf/$mk3_app.so" ]] || {
         echo "Expected $mk3_profile module absent: $mk3_app.so" >&2; exit 2;
@@ -180,6 +188,7 @@ mk3_startup=$(awk -F '[, ]+' '/^CFE_APP/ {printf "%s ", $2}' "$mk3_stage/cpu1/cf
         echo "payload_if starts inhibited. J14 (/dev/ttyS3) can open only during Experiment."
         echo "Do not enable Experiment on hardware until the flight mappings are verified."
         echo "MGR starts and stores its state in cpu1/cf/mgr.bin. Start from a writable release."
+        echo "DS records published MGR housekeeping in cpu1/cf/hk-*.ds."
         echo "boot/spicesat-cfs.service is an opt-in systemd unit for /data/spicesat/current."
         echo "bin/sbtool and scripts/mk3/bench drive it from the board's shell or from OpenC3."
     fi
